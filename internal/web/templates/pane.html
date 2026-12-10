@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="{{.RefreshSecs}}">
+<title>.{{.Pane.TLD}} · {{.Tab.Client.IP}}</title>
+{{template "style"}}</head><body>
+<header><h1>{{.Tab.Client.IP}} · .{{.Pane.TLD}}</h1><span class="meta">{{.Pane.Hits}} queries · <a href="/?ip={{.Tab.Client.IP}}">back</a></span></header>
+<main class="full">{{.Pane.SVG}}</main></body></html>

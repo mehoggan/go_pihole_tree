@@ -1,0 +1,32 @@
+{{define "style"}}<style>
+:root{--fg:#0f172a;--muted:#64748b;--line:#e2e8f0;--red:#d62728;--bg:#f8fafc}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--fg);background:var(--bg)}
+header{display:flex;align-items:baseline;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:#fff}
+header h1{font-size:17px;margin:0}
+header .meta{color:var(--muted);font-size:12px}
+.problem{background:#fef2f2;color:#991b1b;padding:8px 20px;border-bottom:1px solid #fecaca}
+nav.tabs{display:flex;flex-wrap:wrap;gap:4px;padding:10px 20px 0;border-bottom:1px solid var(--line);background:#fff}
+nav.tabs a{padding:6px 10px;border:1px solid var(--line);border-bottom:none;border-radius:6px 6px 0 0;color:var(--fg);text-decoration:none;font-size:13px;background:var(--bg)}
+nav.tabs a.active{background:#fff;font-weight:600;position:relative;top:1px}
+nav.tabs .n{color:var(--muted);font-size:11px;margin-left:4px}
+.badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;font-weight:700;text-align:center;margin-left:4px}
+main{padding:16px 20px}
+.summary{margin:0 0 14px;color:var(--muted)}
+.flagged{background:#fff;border:1px solid #fecaca;border-radius:8px;padding:10px 14px;margin-bottom:16px}
+.flagged h2{font-size:14px;margin:0 0 6px;color:var(--red)}
+.flagged table{border-collapse:collapse;font-size:13px}
+.flagged td{padding:2px 14px 2px 0}
+.flagged td.num{text-align:right;font-variant-numeric:tabular-nums}
+.panes{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.pane{background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.pane.hot{border-color:var(--red)}
+.pane h3{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding:8px 12px;font-size:14px;border-bottom:1px solid var(--line)}
+.pane h3 small{color:var(--muted);font-weight:400}
+.pane .canvas{display:flex;align-items:center;justify-content:center;min-height:220px;padding:6px}
+.pane svg{display:block;max-width:100%;height:auto}
+.legend{display:flex;gap:16px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:12px}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-2px;margin-right:4px;border:1px solid #1e293b}
+.full svg{max-width:100%;height:auto;display:block;margin:0 auto}
+a{color:#1d4ed8}
+</style>{{end}}
