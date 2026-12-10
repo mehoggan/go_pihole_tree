@@ -1,0 +1,24 @@
+[Unit]
+Description=Pi-hole domain graph web app (reads the pihole-tree collector's SQLite DB)
+After=network-online.target pihole-tree.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Same user as the collector: it owns tree.db, and SQLite readers of a WAL
+# database need write access to its -shm file even in read-only mode.
+User=pihole-tree
+Group=pihole-tree
+EnvironmentFile=-/etc/pihole-graph/pihole-graph.env
+ExecStart=/usr/local/bin/pihole-graph
+Restart=on-failure
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/pihole-tree
+
+[Install]
+WantedBy=multi-user.target

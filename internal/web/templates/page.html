@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="{{.RefreshSecs}}">
+<title>{{if .Active}}{{.Active.Client.IP}} · {{end}}Pi-hole domain graph</title>
+{{template "style"}}</head><body>
+<header><h1>Pi-hole domain graph</h1>
+<span class="meta">{{if not .Snap.Built.IsZero}}today, as of {{.Snap.Built.Format "Mon Jan 2 3:04 PM"}} · rebuilt in {{.Snap.Took.Round 1000000}}{{end}}</span></header>
+{{if .Snap.Problem}}<div class="problem">{{.Snap.Problem}}</div>{{end}}
+<nav class="tabs">{{range .Snap.Tabs}}<a href="/?ip={{.Client.IP}}"{{if eq . $.Active}} class="active"{{end}}>{{.Client.IP}}{{with .Client.Name}} <span class="n">{{.}}</span>{{end}}<span class="n">{{.Client.Hits}}</span>{{if .Client.Flagged}}<span class="badge" title="flagged queries">{{.Client.Flagged}}</span>{{end}}</a>{{end}}</nav>
+<main>
+{{with .Active}}
+<p class="summary">{{.Client.Hits}} queries today across {{len .Panes}} top-level domain(s).</p>
+<div class="legend"><span><span class="dot" style="background:#d62728"></span>flagged domain</span><span><span class="dot" style="background:#fff;border:3px solid #d62728"></span>leads to a flagged domain</span><span><span class="dot" style="background:#dbeafe"></span>→<span class="dot" style="background:#1d4ed8"></span>more traffic</span><span>number = queries</span></div>
+{{$ip := .Client.IP}}
+{{$any := false}}{{range .Panes}}{{if .Flaggeds}}{{$any = true}}{{end}}{{end}}
+{{if $any}}<div class="flagged"><h2>Flagged domains</h2><table>
+{{range .Panes}}{{range .Flaggeds}}<tr><td>{{.Path}}</td><td class="num">{{.Flagged}} flagged</td><td class="num">{{.Hits}} queries</td></tr>{{end}}{{end}}
+</table></div>{{end}}
+<div class="panes">
+{{range .Panes}}<section class="pane{{if .Flagged}} hot{{end}}"><h3><span>.{{.TLD}}{{if .Flagged}} <span class="badge">{{.Flagged}}</span>{{end}}</span><small>{{.Hits}} queries · {{if lt .Shown .Total}}{{.Shown}} of {{.Total}} nodes · {{end}}<a href="/pane?ip={{$ip}}&amp;tld={{.TLD}}">open</a></small></h3><div class="canvas">{{.SVG}}</div></section>
+{{end}}</div>
+{{else}}<p>No data yet today.</p>{{end}}
+</main></body></html>

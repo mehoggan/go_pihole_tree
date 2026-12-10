@@ -1,0 +1,251 @@
+// Package data reads the per-client domain counts written by the
+// grafana_pihole_tree collector (its domain_segments and clients tables) and
+// turns them into one domain tree per client per top-level domain.
+//
+// The database is opened read-only; this package never talks to a Pi-hole.
+package data
+
+import (
+	"database/sql"
+	"fmt"
+	"sort"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+// Node is one domain-path segment, e.g. "example" in example.com.
+type Node struct {
+	Path     string // full path so far, e.g. "example.com"
+	Label    string // this segment, e.g. "example"
+	Depth    int    // 0 = TLD
+	Hits     int    // queries at or under this path
+	Blocked  int    // subset of Hits blocked by any Pi-hole list
+	Flagged  int    // subset of Hits blocked by the flagged-content list (risky_hits)
+	Children []*Node
+
+	// More > 0 marks a synthetic "+N more" node standing in for N pruned
+	// children; its Hits is their combined hits.
+	More int
+}
+
+// Leaf reports whether n has no children.
+func (n *Node) Leaf() bool { return len(n.Children) == 0 }
+
+// FlaggedDirectly reports whether n was itself the target of flagged
+// queries, rather than only being an ancestor of a flagged domain.
+func (n *Node) FlaggedDirectly() bool {
+	if n.Flagged == 0 || n.More > 0 {
+		return false
+	}
+	sum := 0
+	for _, c := range n.Children {
+		sum += c.Flagged
+	}
+	return n.Flagged > sum
+}
+
+// Client is one device seen by the Pi-holes today.
+type Client struct {
+	IP      string
+	Name    string
+	Hits    int
+	Flagged int
+}
+
+// Store reads the collector's SQLite database.
+type Store struct{ db *sql.DB }
+
+// Open opens path read-only.
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro&_busy_timeout=5000")
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Clients returns every client with hits today, busiest first. Counts are
+// summed across Pi-holes (the collector's "source" column).
+func (s *Store) Clients() ([]Client, error) {
+	rows, err := s.db.Query(`
+		SELECT d.client_ip, COALESCE(c.name, ''), SUM(d.hits), SUM(d.risky_hits)
+		FROM domain_segments d LEFT JOIN clients c ON c.ip = d.client_ip
+		WHERE d.depth = 0
+		GROUP BY d.client_ip
+		ORDER BY SUM(d.hits) DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Client
+	for rows.Next() {
+		var c Client
+		if err := rows.Scan(&c.IP, &c.Name, &c.Hits, &c.Flagged); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Forest returns one tree per TLD for client ip, busiest TLD first.
+func (s *Store) Forest(ip string) ([]*Node, error) {
+	rows, err := s.db.Query(`
+		SELECT path, COALESCE(parent, ''), segment, depth, SUM(hits), SUM(blocked_hits), SUM(risky_hits)
+		FROM domain_segments WHERE client_ip = ?
+		GROUP BY path, parent, segment, depth
+		ORDER BY depth`, ip)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	byPath := map[string]*Node{}
+	var roots []*Node
+	for rows.Next() {
+		var n Node
+		var parent string
+		if err := rows.Scan(&n.Path, &parent, &n.Label, &n.Depth, &n.Hits, &n.Blocked, &n.Flagged); err != nil {
+			return nil, err
+		}
+		node := &n
+		byPath[n.Path] = node
+		if n.Depth == 0 {
+			roots = append(roots, node)
+			continue
+		}
+		p := byPath[parent]
+		if p == nil {
+			return nil, fmt.Errorf("path %q: parent %q missing", n.Path, parent)
+		}
+		p.Children = append(p.Children, node)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, r := range roots {
+		sortTree(r)
+	}
+	sort.SliceStable(roots, func(i, j int) bool { return roots[i].Hits > roots[j].Hits })
+	return roots, nil
+}
+
+func sortTree(n *Node) {
+	sort.SliceStable(n.Children, func(i, j int) bool {
+		if n.Children[i].Hits != n.Children[j].Hits {
+			return n.Children[i].Hits > n.Children[j].Hits
+		}
+		return n.Children[i].Label < n.Children[j].Label
+	})
+	for _, c := range n.Children {
+		sortTree(c)
+	}
+}
+
+// Prune returns a copy of root keeping at most about maxNodes real nodes.
+// Flagged nodes (and their ancestors) are kept first, busiest first; the
+// remaining budget goes to the busiest other nodes. Each kept node whose
+// children were partly dropped gets one synthetic "+N more" child.
+func Prune(root *Node, maxNodes int) *Node {
+	var all []*Node
+	parent := map[*Node]*Node{}
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		all = append(all, n)
+		for _, c := range n.Children {
+			parent[c] = n
+			walk(c)
+		}
+	}
+	walk(root)
+
+	keep := map[*Node]bool{}
+	add := func(n *Node) {
+		for ; n != nil && !keep[n]; n = parent[n] {
+			keep[n] = true
+		}
+	}
+	add(root)
+
+	byPriority := make([]*Node, len(all))
+	copy(byPriority, all)
+	sort.SliceStable(byPriority, func(i, j int) bool {
+		a, b := byPriority[i], byPriority[j]
+		if (a.Flagged > 0) != (b.Flagged > 0) {
+			return a.Flagged > 0
+		}
+		if a.Flagged != b.Flagged {
+			return a.Flagged > b.Flagged
+		}
+		if a.Hits != b.Hits {
+			return a.Hits > b.Hits
+		}
+		return a.Depth < b.Depth
+	})
+	for _, n := range byPriority {
+		if len(keep) >= maxNodes {
+			break
+		}
+		add(n)
+	}
+
+	var cp func(n *Node) *Node
+	cp = func(n *Node) *Node {
+		out := *n
+		out.Children = nil
+		dropped, droppedHits := 0, 0
+		for _, c := range n.Children {
+			if keep[c] {
+				out.Children = append(out.Children, cp(c))
+			} else {
+				dropped++
+				droppedHits += c.Hits
+			}
+		}
+		if dropped > 0 {
+			out.Children = append(out.Children, &Node{
+				Path:  n.Path + "/+more",
+				Label: fmt.Sprintf("+%d more", dropped),
+				Depth: n.Depth + 1,
+				Hits:  droppedHits,
+				More:  dropped,
+			})
+		}
+		return &out
+	}
+	return cp(root)
+}
+
+// Count returns the number of nodes in the tree rooted at n.
+func Count(n *Node) int {
+	c := 1
+	for _, ch := range n.Children {
+		c += Count(ch)
+	}
+	return c
+}
+
+// FlaggedDomains returns every node in the tree that was itself the target
+// of flagged queries, most flagged first.
+func FlaggedDomains(root *Node) []*Node {
+	var out []*Node
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if n.FlaggedDirectly() {
+			out = append(out, n)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Flagged > out[j].Flagged })
+	return out
+}
