@@ -159,3 +159,114 @@ func TestPrune_KeepsFlaggedAndAddsMore(t *testing.T) {
 		t.Errorf("pruned tree has %d nodes, want <= 11", Count(p))
 	}
 }
+
+func TestSlipped(t *testing.T) {
+	path := seed(t)
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE flag_domains (domain TEXT PRIMARY KEY)`,
+		`INSERT INTO flag_domains VALUES ('bad.com'), ('x.net'), ('org')`,
+		// 10.0.0.5 also looked up cdn.bad.com, 2 of 2 not blocked.
+		`INSERT INTO domain_segments VALUES ('2026-12-11','pi1','10.0.0.5','cdn.bad.com','cdn',2,'bad.com','cdn.bad.com',2,0,0,CURRENT_TIMESTAMP)`,
+		`UPDATE domain_segments SET hits = hits + 2 WHERE day='2026-12-11' AND source='pi1' AND client_ip='10.0.0.5' AND path IN ('com','bad.com')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	day := Range{From: "2026-12-11", To: "2026-12-11"}
+	forest, err := st.Forest("10.0.0.5", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var com, net *Node
+	for _, r := range forest {
+		switch r.Label {
+		case "com":
+			com = r
+		case "net":
+			net = r
+		}
+	}
+	// bad.com: 5 hits, 3 blocked -> 2 got through (the cdn lookups);
+	// www.bad.com: all 3 blocked -> 0.
+	var bad *Node
+	for _, c := range com.Children {
+		if c.Path == "bad.com" {
+			bad = c
+		}
+	}
+	if bad == nil || !bad.Listed || bad.Slipped != 2 || !bad.SlippedDirectly() || com.Slipped != 2 || com.Listed {
+		t.Fatalf("bad.com = %+v, com.Slipped = %d", bad, com.Slipped)
+	}
+	for _, c := range bad.Children {
+		if !c.Listed {
+			t.Errorf("%s should inherit Listed from bad.com", c.Path)
+		}
+	}
+	rows := SlippedDomains(com)
+	if len(rows) != 1 || rows[0].Path != "bad.com" {
+		t.Errorf("SlippedDomains = %v (want only the topmost listed node)", rows)
+	}
+	if net.Slipped != 1 {
+		t.Errorf("x.net slipped = %d, want 1", net.Slipped)
+	}
+
+	clients, err := st.Clients(day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, c := range clients {
+		got[c.IP] = c.Slipped
+	}
+	// 10.0.0.5: bad.com 2 + x.net 1 (cdn.bad.com is under bad.com, not added again);
+	// 10.0.0.9: the whole of .org is listed, 50.
+	if got["10.0.0.5"] != 3 || got["10.0.0.9"] != 50 || got["10.0.0.7"] != 0 {
+		t.Errorf("client slipped = %v", got)
+	}
+	days, err := st.SlippedDays("10.0.0.5", Range{From: "2026-12-01", To: "2026-12-31"})
+	if err != nil || len(days["bad.com"]) != 1 || days["bad.com"][0] != "2026-12-11" {
+		t.Errorf("SlippedDays = %v, %v", days, err)
+	}
+	if (SlipRow{Days: []string{"2026-11-22", "2026-11-24"}}).DaysLabel() != "Sun Nov 22, Tue Nov 24" {
+		t.Error("DaysLabel format")
+	}
+
+	// Pruning keeps a slipped node over busier ordinary ones.
+	p := Prune(com, 3)
+	kept := false
+	for _, c := range p.Children {
+		if c.Path == "bad.com" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Error("Prune dropped the slipped domain")
+	}
+}
+
+func TestSlipped_NoFlagTable(t *testing.T) {
+	st, err := Open(seed(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.Clients(Range{From: "2026-12-11", To: "2026-12-11"}); err != nil {
+		t.Fatalf("Clients without flag_domains: %v", err)
+	}
+	forest, err := st.Forest("10.0.0.5", Range{From: "2026-12-11", To: "2026-12-11"})
+	if err != nil || forest[0].Slipped != 0 {
+		t.Fatalf("Forest without flag_domains: %v %v", forest, err)
+	}
+}

@@ -49,6 +49,8 @@ type Pane struct {
 	Total    int // nodes before pruning
 	SVG      template.HTML
 	Flaggeds []*data.Node // flagged domains in this pane
+	Slipped  int          // adult queries that got through (listed, not blocked)
+	Slippeds []data.SlipRow
 }
 
 // Tab is one client. Its panes are rendered on first use (see
@@ -193,6 +195,10 @@ func (s *Server) render(tab *Tab, r data.Range) error {
 	if err != nil {
 		return fmt.Errorf("forest for %s: %w", ip, err)
 	}
+	days, err := st.SlippedDays(ip, r)
+	if err != nil {
+		return fmt.Errorf("slipped days for %s: %w", ip, err)
+	}
 	opts := radial.DefaultOptions()
 	for _, root := range forest {
 		pruned := data.Prune(root, s.MaxNodes)
@@ -207,9 +213,20 @@ func (s *Server) render(tab *Tab, r data.Range) error {
 			Shown: data.Count(pruned), Total: data.Count(root),
 			SVG:      template.HTML(render.SVG(l)), //nolint:gosec // generated, all text escaped
 			Flaggeds: data.FlaggedDomains(root),
+			Slipped:  root.Slipped,
+			Slippeds: slipRows(root, days),
 		})
 	}
 	return nil
+}
+
+// slipRows lists root's adult domains that got through, with their days.
+func slipRows(root *data.Node, days map[string][]string) []data.SlipRow {
+	var out []data.SlipRow
+	for _, n := range data.SlippedDomains(root) {
+		out = append(out, data.SlipRow{Path: n.Path, Queries: n.Slipped, Days: days[n.Path]})
+	}
+	return out
 }
 
 func (s *Server) current() *Snapshot {

@@ -34,13 +34,16 @@ const (
 const (
 	colFlagged     = "#d62728" // flagged domain itself
 	colFlaggedPath = "#d62728" // outline of ancestors of a flagged domain
+	colSlipped     = "#f97316" // listed adult domain that was not blocked
+	colSlippedText = "#c2410c" // its label (darker, readable on white)
 	colEdge        = "#9aa4b2"
 	colRoot        = "#334155"
 	colMore        = "#e2e8f0"
 )
 
 // SVG renders l. Node fill darkens with traffic (log scale relative to the
-// busiest node below the root); flagged domains are red.
+// busiest node below the root); flagged (blocked adult) domains are red,
+// listed adult domains that got through are orange.
 func SVG(l *radial.Layout) string {
 	o := l.Opts
 	var b strings.Builder
@@ -91,24 +94,34 @@ func SVG(l *radial.Layout) string {
 	for i, p := range l.Nodes {
 		n := p.Node
 		fill, stroke, text, dash := trafficFill(n.Hits, maxHits), "#1e293b", "#0f172a", ""
+		ring := false
 		switch {
 		case i == 0:
 			fill, text = colRoot, "#ffffff"
 			if n.Flagged > 0 {
-				stroke = colFlaggedPath
+				stroke, ring = colFlaggedPath, true
+			} else if n.Slipped > 0 {
+				stroke, ring = colSlipped, true
 			}
 		case n.More > 0:
 			fill, stroke, dash = colMore, "#64748b", ` stroke-dasharray="3 2"`
+			if n.Slipped > 0 {
+				stroke = colSlipped
+			}
 		case n.FlaggedDirectly():
 			fill, stroke, text = colFlagged, "#7f1d1d", "#ffffff"
+		case n.SlippedDirectly():
+			fill, stroke, text = colSlipped, "#9a3412", "#ffffff"
 		case n.Flagged > 0:
-			stroke = colFlaggedPath
+			stroke, ring = colFlaggedPath, true
+		case n.Slipped > 0:
+			stroke, ring = colSlipped, true
 		}
 		if luminance(fill) < 0.45 {
 			text = "#ffffff"
 		}
 		sw := 1.2
-		if stroke == colFlaggedPath && !n.FlaggedDirectly() {
+		if ring {
 			sw = 3
 		}
 		full := n.Path
@@ -116,6 +129,9 @@ func SVG(l *radial.Layout) string {
 			full = fmt.Sprintf("%d smaller domains under %s", n.More, strings.TrimSuffix(n.Path, "/+more"))
 		}
 		info := fmt.Sprintf("%d queries, %d blocked, %d flagged", n.Hits, n.Blocked, n.Flagged)
+		if n.Slipped > 0 {
+			info += fmt.Sprintf(", %d adult not blocked", n.Slipped)
+		}
 		r := o.NodeRadius
 		if i == 0 {
 			r = rootRadius
@@ -209,6 +225,8 @@ func writeLabel(b *strings.Builder, l *radial.Layout, p radial.Placed) {
 	var weight string
 	if p.Node.FlaggedDirectly() {
 		weight = ` font-weight="700" fill="` + colFlagged + `"`
+	} else if p.Node.SlippedDirectly() {
+		weight = ` font-weight="700" fill="` + colSlippedText + `"`
 	} else {
 		weight = ` fill="#334155"`
 	}

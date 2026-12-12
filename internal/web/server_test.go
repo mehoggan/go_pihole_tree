@@ -59,7 +59,7 @@ func get(t *testing.T, s *Server, url string) (int, string) {
 func TestServer_RendersTabsAndPanes(t *testing.T) {
 	s, _, _, _ := testServer(t)
 	_, body := get(t, s, "/")
-	for _, want := range []string{"10.0.0.5", ".com", "<svg", "#d62728", "Flagged domains", "bad.com", `content="1800"`, `href="/favicon.svg"`,
+	for _, want := range []string{"10.0.0.5", ".com", "<svg", "#d62728", "Adult sites blocked", "bad.com", `content="1800"`, `href="/favicon.svg"`,
 		"4 queries today", `type="date"`, "Last 30 days"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
@@ -104,7 +104,7 @@ func TestServer_DateRanges(t *testing.T) {
 	}
 
 	_, body = get(t, s, "/?ip=10.0.0.5&from="+yday)
-	if !strings.Contains(body, "5 queries yesterday") || strings.Contains(body, "Flagged domains") {
+	if !strings.Contains(body, "5 queries yesterday") || strings.Contains(body, "Adult sites blocked") {
 		t.Errorf("yesterday alone: want 5 queries and nothing flagged:\n%s", body)
 	}
 	if strings.Contains(body, `http-equiv="refresh"`) {
@@ -157,5 +157,37 @@ func TestFavicon(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/favicon.svg", nil))
 	if b := rec.Body.String(); !strings.Contains(b, "radialGradient") || !strings.HasPrefix(b, "<svg") {
 		t.Errorf("favicon.svg is not the web icon: %.80q", b)
+	}
+}
+
+func TestServer_HighlightsAdultSitesThatGotThrough(t *testing.T) {
+	s, today, yday, _ := testServer(t)
+	db, err := sql.Open("sqlite3", s.DBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE flag_domains (domain TEXT PRIMARY KEY)`,
+		`INSERT INTO flag_domains VALUES ('ok.com')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s.Refresh()
+
+	_, body := get(t, s, "/?ip=10.0.0.5&from="+yday+"&to="+today)
+	for _, want := range []string{
+		"Adult sites that got through", "<td>ok.com</td>", "7 lookups", // 5 yesterday + 2 today, none blocked
+		`class="badge slip"`, `fill="#f97316"`, "adult site, <b>not</b> blocked", "7 adult not blocked",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page missing %q", want)
+		}
+	}
+	// bad.com was blocked, so it stays red and isn't listed as got-through.
+	if strings.Contains(body, "<td>bad.com</td><td class=\"num\">") && strings.Contains(body, "got through</h2><p class=\"note\">On the adult-content blocklist as it is today, but not blocked when looked up.</p><table>\n<tr><td>bad.com") {
+		t.Error("blocked domain listed as got-through")
 	}
 }

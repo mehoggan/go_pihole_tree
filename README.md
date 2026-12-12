@@ -16,8 +16,13 @@ per top-level domain.
   `www.example.com`).
 - **The number inside every node** is how many queries hit that domain or
   anything under it. Fill darkens with traffic.
-- **Red** nodes are flagged domains; a red ring marks a node on the path to
-  one. Flagged domains are also listed above the panes.
+- **Red** nodes are adult sites the Pi-hole *blocked* (the collector's
+  flagged-content list); a red ring marks a node on the path to one.
+- **Orange** nodes are adult sites that *got through*: on that list as it is
+  today (the collector's `flag_domains`), but not blocked when looked up,
+  e.g. before the list covered them. An orange ring leads to one. Both kinds
+  are listed above the panes (got-through ones with their days) and counted
+  in red and orange badges on each tab.
 - Every graph is **planar**: no edge crosses another edge, and no edge
   passes through a node (see [Layout](#layout)).
 - **Labels**: each leaf shows the full domain that was looked up
@@ -39,6 +44,7 @@ collector, read-only, and never contacts the Pi-holes itself.
 |---|---|
 | `domain_segments.hits` | the count inside each node |
 | `domain_segments.risky_hits` | *flagged*: queries blocked by the collector's `NSFW_LIST_COMMENT` adlist |
+| `flag_domains` | the same adlist's domains today; listed lookups not blocked are *orange* (optional: without the table nothing is orange) |
 | `domain_segments.day` | which days a range covers |
 | `clients.name` | the name next to an IP in its tab |
 
