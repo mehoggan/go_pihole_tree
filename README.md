@@ -14,6 +14,14 @@ looked up today, as one radial graph per top-level domain.
   one. Flagged domains are also listed above the panes.
 - Every graph is **planar**: no edge crosses another edge, and no edge
   passes through a node (see [Layout](#layout)).
+- **Labels**: each leaf shows the full domain that was looked up
+  (`api.github.com`), each inner node its own label part (`github`), and the
+  centre its TLD (`.com`). Hover a node to see its full name and counts in
+  the bar above the graph; click to pin it there.
+- **Zoom and pan**: on a device's tab, click a graph (or hold Ctrl) and
+  scroll to zoom around the cursor; drag to pan; double-click or ⟲ to reset.
+  A pane's **open** link shows it full-window, where scrolling zooms
+  straight away.
 
 It reads the SQLite database written by
 [grafana_pihole_tree](https://github.com/mehoggan/grafana_pihole_tree)'s
@@ -52,7 +60,10 @@ if anything is ever off.
 
 Labels stay off the graph too: leaf labels run outward along the leaf's
 own empty slot, and internal labels sit beside their stem and stop before
-the arc (truncated with `…`; the full name is in the tooltip).
+the arc. Ring spacing is widened per band so inner labels (up to 24
+characters) fit; leaf labels longer than 48 characters are shortened in
+the middle, keeping the registered domain. The full name is always in the
+hover bar.
 
 Busy panes are pruned to `MAX_NODES` (flagged domains and their ancestors
 first, then the busiest), with the rest folded into dashed "+N more" nodes.
@@ -61,7 +72,8 @@ first, then the busiest), with the rest folded into dashed "+N more" nodes.
 
 Graphs are rendered to SVG on a schedule (`REFRESH_CRON`, default `:07` and
 `:37`, offset from the collector's `*/15` polls) and cached; page views just
-serve the cached HTML. The page reloads itself every 30 minutes. A refresh
+serve the cached HTML. The page reloads itself every 30 minutes, but
+waits while you are zooming or panning so it doesn't reset your view. A refresh
 of ~12 devices / ~100 panes takes a fraction of a second.
 
 ## Build and run

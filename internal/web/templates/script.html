@@ -1,0 +1,145 @@
+{{define "script"}}<script>
+// Zoom and pan for every graph, plus the hover/click info bar.
+// Wheel zooms around the cursor, drag pans, double-click (or ⟲) resets.
+// On the tab page the wheel scrolls the page until a graph is clicked (or
+// with Ctrl held), so the panes don't trap scrolling; on a pane's own page
+// (.canvas.wheel) the wheel always zooms.
+(function () {
+  "use strict";
+  var MIN = 0.5, MAX = 60; // zoom limits relative to the full drawing
+
+  function setup(canvas) {
+    var svg = canvas.querySelector("svg.graph");
+    if (!svg) return;
+    var homeAttr = svg.getAttribute("viewBox");
+    var hv = homeAttr.trim().split(/[\s,]+/).map(Number), home = {x: hv[0], y: hv[1], w: hv[2], h: hv[3]};
+    var vb = {x: home.x, y: home.y, w: home.w, h: home.h};
+    function apply() { svg.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h); }
+    // Client pixel -> drawing coordinates.
+    function toSVG(cx, cy) {
+      var r = svg.getBoundingClientRect();
+      // preserveAspectRatio xMidYMid meet: uniform scale, centred.
+      var s = Math.min(r.width / vb.w, r.height / vb.h);
+      var ox = r.left + (r.width - vb.w * s) / 2, oy = r.top + (r.height - vb.h * s) / 2;
+      return {x: vb.x + (cx - ox) / s, y: vb.y + (cy - oy) / s, s: s};
+    }
+    function zoomAt(cx, cy, factor) {
+      var p = toSVG(cx, cy);
+      var w = Math.min(home.w / MIN, Math.max(home.w / MAX, vb.w / factor));
+      var f = vb.w / w;
+      vb.x = p.x - (p.x - vb.x) / f;
+      vb.y = p.y - (p.y - vb.y) / f;
+      vb.w = w; vb.h = vb.h / f;
+      apply();
+    }
+    function zoomCentre(factor) {
+      var r = svg.getBoundingClientRect();
+      zoomAt(r.left + r.width / 2, r.top + r.height / 2, factor);
+    }
+    function reset() { vb = {x: home.x, y: home.y, w: home.w, h: home.h}; svg.setAttribute("viewBox", homeAttr); }
+
+    var active = canvas.classList.contains("wheel");
+    canvas.addEventListener("pointerleave", function () {
+      if (!canvas.classList.contains("wheel")) { active = false; canvas.classList.remove("active"); }
+    });
+    var nudge = document.createElement("div");
+    nudge.className = "nudge"; nudge.textContent = "Click the graph or hold Ctrl to zoom";
+    canvas.appendChild(nudge);
+    var nudgeTimer = 0;
+    svg.addEventListener("wheel", function (e) {
+      if (!active && !e.ctrlKey) {
+        nudge.classList.add("show");
+        clearTimeout(nudgeTimer);
+        nudgeTimer = setTimeout(function () { nudge.classList.remove("show"); }, 1200);
+        return; // let the page scroll
+      }
+      e.preventDefault();
+      var dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; // lines -> px
+      zoomAt(e.clientX, e.clientY, Math.pow(1.0015, -dy));
+      touched();
+    }, {passive: false});
+
+    var drag = null;
+    svg.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      active = true; canvas.classList.add("active");
+      drag = {x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y, moved: false,
+              node: e.target.closest ? e.target.closest("g.node") : null};
+      svg.setPointerCapture(e.pointerId);
+    });
+    svg.addEventListener("pointermove", function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      drag.moved = true;
+      svg.classList.add("dragging");
+      var s = toSVG(e.clientX, e.clientY).s;
+      vb.x = drag.vx - dx / s; vb.y = drag.vy - dy / s;
+      apply();
+      touched();
+    });
+    function endDrag(e) {
+      if (!drag) return;
+      var d = drag;
+      drag = null;
+      svg.classList.remove("dragging");
+      if (!d.moved) pin(d.node);
+    }
+    svg.addEventListener("pointerup", endDrag);
+    svg.addEventListener("pointercancel", function () { drag = null; svg.classList.remove("dragging"); });
+    svg.addEventListener("dblclick", function (e) { e.preventDefault(); reset(); });
+
+    var tools = document.createElement("div");
+    tools.className = "zoomtools";
+    [["+", "Zoom in", function () { zoomCentre(1.5); }],
+     ["−", "Zoom out", function () { zoomCentre(1 / 1.5); }],
+     ["⟲", "Reset view (or double-click)", reset]].forEach(function (t) {
+      var b = document.createElement("button");
+      b.type = "button"; b.textContent = t[0]; b.title = t[1];
+      b.addEventListener("click", function () { active = true; canvas.classList.add("active"); t[2](); touched(); });
+      tools.appendChild(b);
+    });
+    canvas.appendChild(tools);
+
+    // Info bar: hover shows a node's full domain and counts; click pins it.
+    var bar = canvas.parentNode.querySelector(".info");
+    var pinned = null;
+    function show(g) {
+      if (!bar) return;
+      if (!g) { bar.innerHTML = '<span class="hint">Hover a node for its full name · click + scroll to zoom</span>'; return; }
+      bar.textContent = "";
+      var d = document.createElement("b"); d.textContent = g.getAttribute("data-d");
+      var i = document.createElement("span"); i.textContent = " · " + g.getAttribute("data-i");
+      bar.appendChild(d); bar.appendChild(i);
+      bar.title = g.getAttribute("data-d");
+      if (g === pinned) { var p = document.createElement("span"); p.className = "hint"; p.textContent = " (pinned, click again to clear)"; bar.appendChild(p); }
+    }
+    function pin(g) {
+      if (pinned) pinned.classList.remove("pinned");
+      pinned = (g && g !== pinned) ? g : null;
+      if (pinned) pinned.classList.add("pinned");
+      show(pinned);
+    }
+    svg.addEventListener("pointerover", function (e) {
+      if (drag && drag.moved) return;
+      var g = e.target.closest ? e.target.closest("g.node") : null;
+      if (g) show(g);
+    });
+    svg.addEventListener("pointerleave", function () { show(pinned); });
+    show(null);
+  }
+
+  // Reload for fresh data every period, but not while someone is zoomed
+  // in or exploring (it would reset the view).
+  var last = 0;
+  function touched() { last = Date.now(); }
+  var period = {{.RefreshSecs}} * 1000;
+  if (period > 0) {
+    setInterval(function () {
+      if (Date.now() - last > 120000) location.reload();
+    }, period);
+  }
+
+  document.querySelectorAll(".canvas").forEach(setup);
+})();
+</script>{{end}}

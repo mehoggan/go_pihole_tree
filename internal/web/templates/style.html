@@ -23,10 +23,28 @@ main{padding:16px 20px}
 .pane.hot{border-color:var(--red)}
 .pane h3{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding:8px 12px;font-size:14px;border-bottom:1px solid var(--line)}
 .pane h3 small{color:var(--muted);font-weight:400}
-.pane .canvas{display:flex;align-items:center;justify-content:center;min-height:220px;padding:6px}
-.pane svg{display:block;max-width:100%;height:auto}
 .legend{display:flex;gap:16px;align-items:center;color:var(--muted);font-size:12px;margin-bottom:12px}
 .dot{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-2px;margin-right:4px;border:1px solid #1e293b}
-.full svg{max-width:100%;height:auto;display:block;margin:0 auto}
+.canvas{position:relative}
+.canvas svg.graph{cursor:grab;touch-action:none;user-select:none}
+.canvas svg.graph.dragging{cursor:grabbing}
+.pane .canvas{height:460px;padding:0}
+.pane .canvas svg.graph{width:100%;height:100%;max-width:none}
+.full{padding:0 20px 12px}
+.full .canvas{height:calc(100vh - 96px);background:#fff;border:1px solid var(--line);border-radius:8px}
+.full .canvas svg.graph{width:100%;height:100%;display:block}
+/* Fixed height: if it grew or shrank with its text, the graph below would jump under the cursor. */
+.info{height:44px;padding:5px 12px;font:12px/17px ui-monospace,Menlo,Consolas,monospace;border-bottom:1px solid var(--line);background:#fbfdff;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.full .info{border:none;background:none;padding:8px 0}
+.info .hint{color:var(--muted);font-family:system-ui,sans-serif}
+g.node{cursor:pointer}
+g.node:hover circle{stroke:#f59e0b;stroke-width:3}
+g.node.pinned circle{stroke:#f59e0b;stroke-width:4}
+.pane .canvas.active{outline:2px solid #93c5fd;outline-offset:-2px}
+.nudge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(15,23,42,.8);color:#fff;padding:8px 14px;border-radius:6px;font-size:13px;pointer-events:none;opacity:0;transition:opacity .2s}
+.nudge.show{opacity:1}
+.zoomtools{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:4px}
+.zoomtools button{width:28px;height:28px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:16px;line-height:1;cursor:pointer;color:var(--fg)}
+.zoomtools button:hover{background:var(--bg)}
 a{color:#1d4ed8}
 </style>{{end}}
