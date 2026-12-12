@@ -39,7 +39,7 @@ func TestServer_RendersTabsAndPanes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	body := rec.Body.String()
-	for _, want := range []string{"10.0.0.5", ".com", "<svg", "#d62728", "Flagged domains", "bad.com", `content="1800"`} {
+	for _, want := range []string{"10.0.0.5", ".com", "<svg", "#d62728", "Flagged domains", "bad.com", `content="1800"`, `href="/favicon.svg"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}
@@ -55,5 +55,21 @@ func TestServer_RendersTabsAndPanes(t *testing.T) {
 	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
 	if rec.Code != 200 {
 		t.Errorf("healthz = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFavicon(t *testing.T) {
+	s := &Server{}
+	for path, ctype := range map[string]string{"/favicon.svg": "image/svg+xml", "/favicon.ico": "image/x-icon"} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != ctype || rec.Body.Len() == 0 {
+			t.Errorf("%s: %d %q %d bytes", path, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+		}
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/favicon.svg", nil))
+	if b := rec.Body.String(); !strings.Contains(b, "radialGradient") || !strings.HasPrefix(b, "<svg") {
+		t.Errorf("favicon.svg is not the web icon: %.80q", b)
 	}
 }
