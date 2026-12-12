@@ -1,10 +1,16 @@
 # go_pihole_tree
 
 A small Go web app that shows, for each device on the network, the domains it
-looked up today, as one radial graph per top-level domain.
+looked up on any day or range of days in the last 30, as one radial graph
+per top-level domain.
 
-- **One tab per client IP**, busiest first. A red badge counts that device's
-  *flagged* queries (see below).
+- **Dates**: today by default. Pick a range with the From/to calendars at
+  the top right, or a preset: Today, Yesterday, Last 7 days, Last 30 days.
+  The range is kept as you switch devices.
+- **One tab per client IP** seen in the kept history, busiest in the range
+  first. A device with no queries in the range has a greyed, dashed tab;
+  opening it lists the days it was active, each a link to that day. A red
+  badge counts that device's *flagged* queries (see below).
 - **One pane per top-level domain** (`com`, `net`, …). The TLD is in the
   centre; each ring outward is one more domain label (`example` →
   `www.example.com`).
@@ -33,10 +39,13 @@ collector, read-only, and never contacts the Pi-holes itself.
 |---|---|
 | `domain_segments.hits` | the count inside each node |
 | `domain_segments.risky_hits` | *flagged*: queries blocked by the collector's `NSFW_LIST_COMMENT` adlist |
+| `domain_segments.day` | which days a range covers |
 | `clients.name` | the name next to an IP in its tab |
 
-Counts are summed across Pi-holes. The collector resets them at midnight, so
-the app always shows "today".
+Counts are summed across Pi-holes and over the days in the range. The
+collector keeps 30 days (its `RETENTION_DAYS`); the date picker's earliest day
+is the oldest one in the database. Days follow `TZ_NAME`, which should match
+the collector's.
 
 ## Layout
 
@@ -70,11 +79,13 @@ first, then the busiest), with the rest folded into dashed "+N more" nodes.
 
 ## Resource use
 
-Graphs are rendered to SVG on a schedule (`REFRESH_CRON`, default `:07` and
-`:37`, offset from the collector's `*/15` polls) and cached; page views just
-serve the cached HTML. The page reloads itself every 30 minutes, but
-waits while you are zooming or panning so it doesn't reset your view. A refresh
-of ~12 devices / ~100 panes takes a fraction of a second.
+Today's graphs are rendered to SVG on a schedule (`REFRESH_CRON`, default
+`:07` and `:37`, offset from the collector's `*/15` polls) and cached; page
+views just serve the cached HTML. Any other range is rendered the first time
+a device is opened in it and cached until the next refresh (30 days for the
+busiest device takes about 0.2 s). A page whose range includes today reloads
+itself every 30 minutes, but waits while you are zooming or panning so it
+doesn't reset your view; a past range never reloads.
 
 ## Build and run
 
@@ -96,7 +107,8 @@ Configuration (environment, see `deploy/pihole-graph.env.example`):
 | `MAX_NODES` | `120` |
 
 Routes: `/` (first tab), `/?ip=<ip>`, `/pane?ip=<ip>&tld=<tld>` (one pane,
-full size), `/healthz`, `/favicon.svg` and `/favicon.ico`.
+full size), each taking optional `from` and `to` (`YYYY-MM-DD`, inclusive;
+one alone means that day; the end is capped at today), `/healthz`, `/favicon.svg` and `/favicon.ico`.
 
 The icon is a spider web drawn by `scripts/favicon.py`
 (`python3 scripts/favicon.py > internal/web/static/favicon.svg`);

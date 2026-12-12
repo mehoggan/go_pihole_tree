@@ -1,6 +1,7 @@
-// Package data reads the per-client domain counts written by the
+// Package data reads the per-day, per-client domain counts written by the
 // grafana_pihole_tree collector (its domain_segments and clients tables) and
-// turns them into one domain tree per client per top-level domain.
+// turns them into one domain tree per client per top-level domain, summed
+// over a range of days.
 //
 // The database is opened read-only; this package never talks to a Pi-hole.
 package data
@@ -9,6 +10,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -44,12 +46,32 @@ func (n *Node) FlaggedDirectly() bool {
 	return n.Flagged > sum
 }
 
-// Client is one device seen by the Pi-holes today.
+// Range is an inclusive span of calendar days, as YYYY-MM-DD strings (the
+// collector's day column).
+type Range struct{ From, To string }
+
+// Client is one device the Pi-holes have seen in the kept history.
 type Client struct {
 	IP      string
 	Name    string
-	Hits    int
-	Flagged int
+	Hits    int    // queries in the selected range
+	Flagged int    // flagged queries in the selected range
+	LastDay string // most recent day with any queries (any range)
+}
+
+// DayCount is one day's query total for a client.
+type DayCount struct {
+	Day  string
+	Hits int
+}
+
+// Label formats Day as e.g. "Sun Nov 22".
+func (d DayCount) Label() string {
+	t, err := time.Parse("2006-01-02", d.Day)
+	if err != nil {
+		return d.Day
+	}
+	return t.Format("Mon Jan 2")
 }
 
 // Store reads the collector's SQLite database.
@@ -71,15 +93,19 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Clients returns every client with hits today, busiest first. Counts are
-// summed across Pi-holes (the collector's "source" column).
-func (s *Store) Clients() ([]Client, error) {
+// Clients returns every client in the database, whether or not it has
+// queries in r: busiest in r first, then the rest by most recently seen.
+// Counts are summed across Pi-holes (the collector's "source" column).
+func (s *Store) Clients(r Range) ([]Client, error) {
 	rows, err := s.db.Query(`
-		SELECT d.client_ip, COALESCE(c.name, ''), SUM(d.hits), SUM(d.risky_hits)
+		SELECT d.client_ip, COALESCE(c.name, ''),
+			SUM(CASE WHEN d.day BETWEEN ?1 AND ?2 THEN d.hits ELSE 0 END),
+			SUM(CASE WHEN d.day BETWEEN ?1 AND ?2 THEN d.risky_hits ELSE 0 END),
+			MAX(d.day)
 		FROM domain_segments d LEFT JOIN clients c ON c.ip = d.client_ip
 		WHERE d.depth = 0
 		GROUP BY d.client_ip
-		ORDER BY SUM(d.hits) DESC`)
+		ORDER BY 3 DESC, 5 DESC, d.client_ip`, r.From, r.To)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +113,7 @@ func (s *Store) Clients() ([]Client, error) {
 	var out []Client
 	for rows.Next() {
 		var c Client
-		if err := rows.Scan(&c.IP, &c.Name, &c.Hits, &c.Flagged); err != nil {
+		if err := rows.Scan(&c.IP, &c.Name, &c.Hits, &c.Flagged, &c.LastDay); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -95,13 +121,42 @@ func (s *Store) Clients() ([]Client, error) {
 	return out, rows.Err()
 }
 
-// Forest returns one tree per TLD for client ip, busiest TLD first.
-func (s *Store) Forest(ip string) ([]*Node, error) {
+// Days returns the oldest and newest days in the database ("" if empty).
+func (s *Store) Days() (oldest, newest string, err error) {
+	var o, n sql.NullString
+	err = s.db.QueryRow(`SELECT MIN(day), MAX(day) FROM domain_segments`).Scan(&o, &n)
+	return o.String, n.String, err
+}
+
+// ClientDays returns ip's query total for each day it has any, newest first.
+func (s *Store) ClientDays(ip string) ([]DayCount, error) {
+	rows, err := s.db.Query(`
+		SELECT day, SUM(hits) FROM domain_segments
+		WHERE client_ip = ? AND depth = 0
+		GROUP BY day ORDER BY day DESC`, ip)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DayCount
+	for rows.Next() {
+		var d DayCount
+		if err := rows.Scan(&d.Day, &d.Hits); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// Forest returns one tree per TLD for client ip over the days in r,
+// busiest TLD first.
+func (s *Store) Forest(ip string, r Range) ([]*Node, error) {
 	rows, err := s.db.Query(`
 		SELECT path, COALESCE(parent, ''), segment, depth, SUM(hits), SUM(blocked_hits), SUM(risky_hits)
-		FROM domain_segments WHERE client_ip = ?
+		FROM domain_segments WHERE client_ip = ? AND day BETWEEN ? AND ?
 		GROUP BY path, parent, segment, depth
-		ORDER BY depth`, ip)
+		ORDER BY depth`, ip, r.From, r.To)
 	if err != nil {
 		return nil, err
 	}

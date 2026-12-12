@@ -1,0 +1,8 @@
+{{define "rq"}}{{if .Custom}}&amp;from={{.Range.From}}&amp;to={{.Range.To}}{{end}}{{end}}
+{{define "range"}}<form class="range" method="get" action="/">
+{{with .IP}}<input type="hidden" name="ip" value="{{.}}">{{end}}
+<label>From <input type="date" name="from" value="{{.Range.From}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
+<label>to <input type="date" name="to" value="{{.Range.To}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
+<button type="submit">Show</button>
+<span class="quick">{{range .Quick}}<a href="/?{{with $.IP}}ip={{.}}&amp;{{end}}from={{.From}}&amp;to={{.To}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
+</form>{{end}}
