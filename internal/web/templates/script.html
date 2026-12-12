@@ -141,5 +141,14 @@
   }
 
   document.querySelectorAll(".canvas").forEach(setup);
+
+  // Date picker: keep from <= to, so picking either end can't make an
+  // empty range.
+  var form = document.querySelector("form.range");
+  if (form) {
+    var from = form.elements.from, to = form.elements.to;
+    from.addEventListener("change", function () { if (from.value && to.value && from.value > to.value) to.value = from.value; });
+    to.addEventListener("change", function () { if (from.value && to.value && to.value < from.value) from.value = to.value; });
+  }
 })();
 </script>{{end}}

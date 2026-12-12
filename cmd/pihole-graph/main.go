@@ -1,5 +1,6 @@
 // pihole-graph serves a radial, planar graph of the domains each device
-// looked up today, one tab per client IP and one pane per top-level domain.
+// looked up on a chosen day or range of days, one tab per client IP and one
+// pane per top-level domain.
 //
 // It reads the SQLite database written by the grafana_pihole_tree collector
 // (read-only) and never talks to the Pi-holes itself. Graphs are rebuilt on

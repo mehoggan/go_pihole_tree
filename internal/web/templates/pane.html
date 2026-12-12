@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
-<noscript><meta http-equiv="refresh" content="{{.RefreshSecs}}"></noscript>
+{{if .RefreshSecs}}<noscript><meta http-equiv="refresh" content="{{.RefreshSecs}}"></noscript>{{end}}
 <title>.{{.Pane.TLD}} · {{.Tab.Client.IP}}</title>
 {{template "style"}}</head><body>
-<header><h1>{{.Tab.Client.IP}} · .{{.Pane.TLD}}</h1><span class="meta">{{.Pane.Hits}} queries · <a href="/?ip={{.Tab.Client.IP}}">back</a></span></header>
+<header><h1>{{.Tab.Client.IP}} · .{{.Pane.TLD}}</h1><span class="meta">{{.Pane.Hits}} queries {{.Label}} · <a href="/?ip={{.Tab.Client.IP}}{{template "rq" .RangeView}}">back</a></span></header>
 <main class="full"><div class="info"></div><div class="canvas wheel">{{.Pane.SVG}}</div></main>{{template "script" .}}</body></html>

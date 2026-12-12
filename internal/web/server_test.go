@@ -11,20 +11,31 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/mehoggan/go_pihole_tree/internal/data"
 )
 
-func TestServer_RendersTabsAndPanes(t *testing.T) {
+// testServer seeds a database with today's and yesterday's counts for
+// 10.0.0.5, and one client (10.0.0.8) seen only three days ago.
+func testServer(t *testing.T) (*Server, string, string, string) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "tree.db")
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().UTC()
+	today, yday, old := now.Format("2006-01-02"), now.AddDate(0, 0, -1).Format("2006-01-02"), now.AddDate(0, 0, -3).Format("2006-01-02")
 	for _, q := range []string{
-		`CREATE TABLE domain_segments (source TEXT, client_ip TEXT, full_domain TEXT, segment TEXT, depth INTEGER, parent TEXT, path TEXT, hits INTEGER, blocked_hits INTEGER, risky_hits INTEGER, updated_at TIMESTAMP)`,
+		`CREATE TABLE domain_segments (day TEXT, source TEXT, client_ip TEXT, full_domain TEXT, segment TEXT, depth INTEGER, parent TEXT, path TEXT, hits INTEGER, blocked_hits INTEGER, risky_hits INTEGER, updated_at TIMESTAMP)`,
 		`CREATE TABLE clients (ip TEXT PRIMARY KEY, name TEXT, last_seen TIMESTAMP)`,
-		`INSERT INTO domain_segments VALUES ('pi1','10.0.0.5','com','com',0,NULL,'com',4,2,2,0)`,
-		`INSERT INTO domain_segments VALUES ('pi1','10.0.0.5','bad.com','bad',1,'com','bad.com',2,2,2,0)`,
-		`INSERT INTO domain_segments VALUES ('pi1','10.0.0.5','ok.com','ok',1,'com','ok.com',2,0,0,0)`,
+		`INSERT INTO domain_segments VALUES ('` + today + `','pi1','10.0.0.5','com','com',0,NULL,'com',4,2,2,0)`,
+		`INSERT INTO domain_segments VALUES ('` + today + `','pi1','10.0.0.5','bad.com','bad',1,'com','bad.com',2,2,2,0)`,
+		`INSERT INTO domain_segments VALUES ('` + today + `','pi1','10.0.0.5','ok.com','ok',1,'com','ok.com',2,0,0,0)`,
+		`INSERT INTO domain_segments VALUES ('` + yday + `','pi1','10.0.0.5','com','com',0,NULL,'com',5,0,0,0)`,
+		`INSERT INTO domain_segments VALUES ('` + yday + `','pi1','10.0.0.5','ok.com','ok',1,'com','ok.com',5,0,0,0)`,
+		`INSERT INTO domain_segments VALUES ('` + old + `','pi1','10.0.0.8','org','org',0,NULL,'org',7,0,0,0)`,
+		`INSERT INTO domain_segments VALUES ('` + old + `','pi1','10.0.0.8','w.org','w',1,'org','w.org',7,0,0,0)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -35,26 +46,101 @@ func TestServer_RendersTabsAndPanes(t *testing.T) {
 	s := &Server{DBPath: path, MaxNodes: 50, RefreshEvery: 30 * time.Minute, Location: time.UTC,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	s.Refresh()
+	return s, today, yday, old
+}
 
+func get(t *testing.T, s *Server, url string) (int, string) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
-	body := rec.Body.String()
-	for _, want := range []string{"10.0.0.5", ".com", "<svg", "#d62728", "Flagged domains", "bad.com", `content="1800"`, `href="/favicon.svg"`} {
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", url, nil))
+	return rec.Code, rec.Body.String()
+}
+
+func TestServer_RendersTabsAndPanes(t *testing.T) {
+	s, _, _, _ := testServer(t)
+	_, body := get(t, s, "/")
+	for _, want := range []string{"10.0.0.5", ".com", "<svg", "#d62728", "Flagged domains", "bad.com", `content="1800"`, `href="/favicon.svg"`,
+		"4 queries today", `type="date"`, "Last 30 days"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}
 	}
+	if code, body := get(t, s, "/pane?ip=10.0.0.5&tld=com"); code != 200 || !strings.Contains(body, "<svg") {
+		t.Errorf("pane: %d", code)
+	}
+	if code, body := get(t, s, "/healthz"); code != 200 {
+		t.Errorf("healthz = %d %s", code, body)
+	}
+}
 
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/pane?ip=10.0.0.5&tld=com", nil))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "<svg") {
-		t.Errorf("pane: %d", rec.Code)
+func TestServer_ListsIdleClients(t *testing.T) {
+	s, _, _, old := testServer(t)
+	_, body := get(t, s, "/")
+	if !strings.Contains(body, `href="/?ip=10.0.0.8" class=" idle"`) {
+		t.Errorf("client with no queries today is not listed as idle:\n%s", body)
+	}
+	code, body := get(t, s, "/?ip=10.0.0.8")
+	if code != 200 || !strings.Contains(body, "made no queries today") || !strings.Contains(body, "from="+old+"&amp;to="+old) {
+		t.Errorf("idle client page = %d, missing the no-data note or its day link:\n%s", code, body)
+	}
+	if strings.Contains(body, "<svg") {
+		t.Error("idle client page should draw no graph")
+	}
+	code, body = get(t, s, "/?ip=10.0.0.8&from="+old+"&to="+old)
+	if code != 200 || !strings.Contains(body, ".org") || !strings.Contains(body, "<svg") {
+		t.Errorf("idle client on its own day = %d, no graph", code)
+	}
+}
+
+func TestServer_DateRanges(t *testing.T) {
+	s, today, yday, _ := testServer(t)
+
+	_, body := get(t, s, "/?ip=10.0.0.5&from="+yday+"&to="+today)
+	if !strings.Contains(body, "9 queries") || !strings.Contains(body, "&amp;from="+yday+"&amp;to="+today) {
+		t.Errorf("two-day range: want 9 queries and links that keep the range:\n%s", body)
+	}
+	if !strings.Contains(body, `content="1800"`) {
+		t.Error("a range ending today should still auto-refresh")
 	}
 
-	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
-	if rec.Code != 200 {
-		t.Errorf("healthz = %d %s", rec.Code, rec.Body.String())
+	_, body = get(t, s, "/?ip=10.0.0.5&from="+yday)
+	if !strings.Contains(body, "5 queries yesterday") || strings.Contains(body, "Flagged domains") {
+		t.Errorf("yesterday alone: want 5 queries and nothing flagged:\n%s", body)
+	}
+	if strings.Contains(body, `http-equiv="refresh"`) {
+		t.Error("a past range should not auto-refresh")
+	}
+
+	// Reversed and future dates are tidied, not rejected.
+	future := time.Now().UTC().AddDate(0, 0, 5).Format("2006-01-02")
+	_, body = get(t, s, "/?ip=10.0.0.5&from="+future+"&to="+yday)
+	if !strings.Contains(body, "9 queries") {
+		t.Error("range ending in the future should be capped at today")
+	}
+
+	if code, _ := get(t, s, "/?from=12/01/2026"); code != 400 {
+		t.Errorf("bad date = %d, want 400", code)
+	}
+	if code, body := get(t, s, "/pane?ip=10.0.0.5&tld=com&from="+yday+"&to="+yday); code != 200 || !strings.Contains(body, "5 queries yesterday") {
+		t.Errorf("pane with range = %d", code)
+	}
+	if code, _ := get(t, s, "/?ip=10.9.9.9"); code != 404 {
+		t.Errorf("unknown IP = %d, want 404", code)
+	}
+}
+
+func TestRangeLabel(t *testing.T) {
+	today := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	for r, want := range map[data.Range]string{
+		{From: "2026-12-12", To: "2026-12-12"}: "today",
+		{From: "2026-12-11", To: "2026-12-11"}: "yesterday",
+		{From: "2026-12-08", To: "2026-12-08"}: "on Tue Dec 8",
+		{From: "2026-12-06", To: "2026-12-12"}: "Dec 6 – Dec 12",
+		{From: "2025-12-30", To: "2026-01-02"}: "Dec 30, 2025 – Jan 2",
+	} {
+		if got := rangeLabel(r, today); got != want {
+			t.Errorf("rangeLabel(%v) = %q, want %q", r, got, want)
+		}
 	}
 }
 

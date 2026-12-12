@@ -2,16 +2,18 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
-<noscript><meta http-equiv="refresh" content="{{.RefreshSecs}}"></noscript>
+{{if .RefreshSecs}}<noscript><meta http-equiv="refresh" content="{{.RefreshSecs}}"></noscript>{{end}}
 <title>{{if .Active}}{{.Active.Client.IP}} · {{end}}Pi-hole domain graph</title>
 {{template "style"}}</head><body>
 <header><h1>Pi-hole domain graph</h1>
-<span class="meta">{{if not .Snap.Built.IsZero}}today, as of {{.Snap.Built.Format "Mon Jan 2 3:04 PM"}} · rebuilt in {{.Snap.Took.Round 1000000}}{{end}}</span></header>
+<span class="meta">{{if not .Snap.Built.IsZero}}{{.Label}} · as of {{.Snap.Built.Format "Mon Jan 2 3:04 PM"}} · built in {{.Snap.Took.Round 1000000}}{{end}}</span>
+{{template "range" .RangeView}}</header>
 {{if .Snap.Problem}}<div class="problem">{{.Snap.Problem}}</div>{{end}}
-<nav class="tabs">{{range .Snap.Tabs}}<a href="/?ip={{.Client.IP}}"{{if eq . $.Active}} class="active"{{end}}>{{.Client.IP}}{{with .Client.Name}} <span class="n">{{.}}</span>{{end}}<span class="n">{{.Client.Hits}}</span>{{if .Client.Flagged}}<span class="badge" title="flagged queries">{{.Client.Flagged}}</span>{{end}}</a>{{end}}</nav>
+<nav class="tabs">{{range .Snap.Tabs}}<a href="/?ip={{.Client.IP}}{{template "rq" $.RangeView}}" class="{{if eq . $.Active}}active{{end}}{{if not .Client.Hits}} idle{{end}}"{{if not .Client.Hits}} title="no queries {{$.Label}}; last seen {{.Client.LastDay}}"{{end}}>{{.Client.IP}}{{with .Client.Name}} <span class="n">{{.}}</span>{{end}}<span class="n">{{if .Client.Hits}}{{.Client.Hits}}{{else}}–{{end}}</span>{{if .Client.Flagged}}<span class="badge" title="flagged queries">{{.Client.Flagged}}</span>{{end}}</a>{{end}}</nav>
 <main>
 {{with .Active}}
-<p class="summary">{{.Client.Hits}} queries today across {{len .Panes}} top-level domain(s).</p>
+{{if .Panes}}
+<p class="summary">{{.Client.Hits}} queries {{$.Label}} across {{len .Panes}} top-level domain(s).</p>
 <div class="legend"><span><span class="dot" style="background:#d62728"></span>flagged domain</span><span><span class="dot" style="background:#fff;border:3px solid #d62728"></span>leads to a flagged domain</span><span><span class="dot" style="background:#dbeafe"></span>→<span class="dot" style="background:#1d4ed8"></span>more traffic</span><span>number = queries</span></div>
 {{$ip := .Client.IP}}
 {{$any := false}}{{range .Panes}}{{if .Flaggeds}}{{$any = true}}{{end}}{{end}}
@@ -19,7 +21,12 @@
 {{range .Panes}}{{range .Flaggeds}}<tr><td>{{.Path}}</td><td class="num">{{.Flagged}} flagged</td><td class="num">{{.Hits}} queries</td></tr>{{end}}{{end}}
 </table></div>{{end}}
 <div class="panes">
-{{range .Panes}}<section class="pane{{if .Flagged}} hot{{end}}"><h3><span>.{{.TLD}}{{if .Flagged}} <span class="badge">{{.Flagged}}</span>{{end}}</span><small>{{.Hits}} queries · {{if lt .Shown .Total}}{{.Shown}} of {{.Total}} nodes · {{end}}<a href="/pane?ip={{$ip}}&amp;tld={{.TLD}}">open</a></small></h3><div class="info"></div><div class="canvas">{{.SVG}}</div></section>
+{{range .Panes}}<section class="pane{{if .Flagged}} hot{{end}}"><h3><span>.{{.TLD}}{{if .Flagged}} <span class="badge">{{.Flagged}}</span>{{end}}</span><small>{{.Hits}} queries · {{if lt .Shown .Total}}{{.Shown}} of {{.Total}} nodes · {{end}}<a href="/pane?ip={{$ip}}&amp;tld={{.TLD}}{{template "rq" $.RangeView}}">open</a></small></h3><div class="info"></div><div class="canvas">{{.SVG}}</div></section>
 {{end}}</div>
-{{else}}<p>No data yet today.</p>{{end}}
+{{else}}
+<div class="nodata"><p><b>{{.Client.IP}}</b>{{with .Client.Name}} ({{.}}){{end}} made no queries {{$.Label}}.{{if .Days}} Pick a date range above, or one of the days it was active:{{end}}</p>
+{{if .Days}}<ul class="days">{{range .Days}}<li><a href="/?ip={{$.Active.Client.IP}}&amp;from={{.Day}}&amp;to={{.Day}}">{{.Label}}</a> <span class="n">{{.Hits}}</span></li>{{end}}</ul>
+{{if gt (len .Days) 1}}{{with .DaySpan}}<p><a href="/?ip={{$.Active.Client.IP}}&amp;from={{.From}}&amp;to={{.To}}">Show {{.From}} to {{.To}} together</a></p>{{end}}{{end}}{{end}}</div>
+{{end}}
+{{else}}<p>No data yet.</p>{{end}}
 </main>{{template "script" .}}</body></html>
