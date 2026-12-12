@@ -96,7 +96,11 @@ Configuration (environment, see `deploy/pihole-graph.env.example`):
 | `MAX_NODES` | `120` |
 
 Routes: `/` (first tab), `/?ip=<ip>`, `/pane?ip=<ip>&tld=<tld>` (one pane,
-full size), `/healthz`.
+full size), `/healthz`, `/favicon.svg` and `/favicon.ico`.
+
+The icon is a spider web drawn by `scripts/favicon.py`
+(`python3 scripts/favicon.py > internal/web/static/favicon.svg`);
+`favicon.ico` is the same image rasterised at 16, 32 and 48 px.
 
 ## Install as a service (on the collector's host)
 

@@ -22,6 +22,22 @@ var templateFS embed.FS
 
 var tmpl = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 
+//go:embed static/favicon.svg
+var faviconSVG []byte
+
+//go:embed static/favicon.ico
+var faviconICO []byte
+
+// asset serves an embedded file. The icons only change with a new binary,
+// so browsers may cache them for a day.
+func asset(contentType string, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		w.Write(body)
+	}
+}
+
 // Pane is one TLD's graph for one client.
 type Pane struct {
 	TLD      string
@@ -140,6 +156,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /pane", s.pane)
+	mux.HandleFunc("GET /favicon.svg", asset("image/svg+xml", faviconSVG))
+	mux.HandleFunc("GET /favicon.ico", asset("image/x-icon", faviconICO))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		snap := s.current()
 		if snap.Problem != "" {
