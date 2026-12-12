@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="{{.RefreshSecs}}">
+<noscript><meta http-equiv="refresh" content="{{.RefreshSecs}}"></noscript>
 <title>{{if .Active}}{{.Active.Client.IP}} · {{end}}Pi-hole domain graph</title>
 {{template "style"}}</head><body>
 <header><h1>Pi-hole domain graph</h1>
@@ -18,7 +18,7 @@
 {{range .Panes}}{{range .Flaggeds}}<tr><td>{{.Path}}</td><td class="num">{{.Flagged}} flagged</td><td class="num">{{.Hits}} queries</td></tr>{{end}}{{end}}
 </table></div>{{end}}
 <div class="panes">
-{{range .Panes}}<section class="pane{{if .Flagged}} hot{{end}}"><h3><span>.{{.TLD}}{{if .Flagged}} <span class="badge">{{.Flagged}}</span>{{end}}</span><small>{{.Hits}} queries · {{if lt .Shown .Total}}{{.Shown}} of {{.Total}} nodes · {{end}}<a href="/pane?ip={{$ip}}&amp;tld={{.TLD}}">open</a></small></h3><div class="canvas">{{.SVG}}</div></section>
+{{range .Panes}}<section class="pane{{if .Flagged}} hot{{end}}"><h3><span>.{{.TLD}}{{if .Flagged}} <span class="badge">{{.Flagged}}</span>{{end}}</span><small>{{.Hits}} queries · {{if lt .Shown .Total}}{{.Shown}} of {{.Total}} nodes · {{end}}<a href="/pane?ip={{$ip}}&amp;tld={{.TLD}}">open</a></small></h3><div class="info"></div><div class="canvas">{{.SVG}}</div></section>
 {{end}}</div>
 {{else}}<p>No data yet today.</p>{{end}}
-</main></body></html>
+</main>{{template "script" .}}</body></html>

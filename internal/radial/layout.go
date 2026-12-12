@@ -8,7 +8,9 @@
 //     subtree owns a contiguous wedge of the circle and sibling wedges never
 //     overlap. A node sits at the middle of its wedge.
 //   - A node at depth d sits on ring R[d]. Rings are spaced so neighbouring
-//     nodes on any ring are at least 2*NodeRadius+NodeGap apart.
+//     nodes on any ring are at least 2*NodeRadius+NodeGap apart, and each
+//     band is wide enough for its internal nodes' labels (see LabelText) to
+//     fit in its inner half.
 //   - The root's edges are straight spokes (distinct angles never cross).
 //   - A deeper parent P is joined to its children by a "comb" confined to
 //     P's own wedge and to the band between R[d] and R[d+1]: a radial stem
@@ -31,8 +33,8 @@ import (
 type Options struct {
 	NodeRadius float64 // radius of every node circle
 	NodeGap    float64 // minimum clear space between neighbouring circles
-	RingGap    float64 // distance between consecutive rings
-	LabelRoom  float64 // margin outside the last ring for leaf labels
+	RingGap    float64 // minimum distance between consecutive rings
+	LabelRoom  float64 // minimum margin outside the last ring for leaf labels
 }
 
 // DefaultOptions suits counts up to 5 characters inside a node.
@@ -46,6 +48,7 @@ type Placed struct {
 	X, Y   float64
 	Angle  float64 // radians, 0 = +X axis, increasing clockwise on screen
 	Radius float64 // distance from the root
+	Depth  int     // ring index, 0 = root
 	Parent int     // index into Layout.Nodes, -1 for the root
 }
 
@@ -97,9 +100,29 @@ func Compute(root *data.Node, o Options) *Layout {
 	sep := 2*o.NodeRadius + o.NodeGap
 	minR := sep / (2 * math.Sin(math.Min(slot, math.Pi)/2))
 	r1 := math.Max(o.RingGap, minR)
+
+	// Band d (between rings d and d+1, d >= 1) holds the stems of depth-d
+	// internal nodes in its inner half, with their labels alongside. Widen
+	// the band until the longest such label ends before the band's middle.
+	inner := make([]float64, maxDepth+1)
+	var widest func(n *data.Node, d int)
+	widest = func(n *data.Node, d int) {
+		if d > 0 && !n.Leaf() {
+			inner[d] = math.Max(inner[d], LabelWidth(LabelText(n)))
+		}
+		for _, c := range n.Children {
+			widest(c, d+1)
+		}
+	}
+	widest(root, 0)
 	l.Rings = make([]float64, maxDepth+1)
 	for d := 1; d <= maxDepth; d++ {
-		l.Rings[d] = r1 + float64(d-1)*o.RingGap
+		if d == 1 {
+			l.Rings[d] = r1
+			continue
+		}
+		gap := math.Max(o.RingGap, 2*(o.NodeRadius+InnerLabelGap+inner[d-1]+InnerLabelEnd))
+		l.Rings[d] = l.Rings[d-1] + gap
 	}
 
 	next := 0 // next free leaf slot
@@ -107,7 +130,7 @@ func Compute(root *data.Node, o Options) *Layout {
 	// place returns the node's index and its wedge's first/last leaf angle.
 	place = func(n *data.Node, d, parent int) (int, float64, float64) {
 		idx := len(l.Nodes)
-		l.Nodes = append(l.Nodes, Placed{Node: n, Parent: parent, Radius: l.Rings[d]})
+		l.Nodes = append(l.Nodes, Placed{Node: n, Parent: parent, Radius: l.Rings[d], Depth: d})
 		var lo, hi float64
 		var kids []int
 		if n.Leaf() {
@@ -137,7 +160,7 @@ func Compute(root *data.Node, o Options) *Layout {
 		if len(kids) > 0 {
 			c := Comb{Parent: idx, Children: kids, Spoke: d == 0}
 			if !c.Spoke {
-				c.Mid = (l.Rings[d] + l.Rings[d+1]) / 2
+				c.Mid = l.Mid(d)
 				c.ArcFrom, c.ArcTo = a, a
 				for _, k := range kids {
 					c.ArcFrom = math.Min(c.ArcFrom, l.Nodes[k].Angle)
@@ -150,8 +173,33 @@ func Compute(root *data.Node, o Options) *Layout {
 	}
 	place(root, 0, -1)
 
+	// Leaves' labels run outward along their own ray; make room for the
+	// longest one to end inside the drawing.
 	l.Extent = l.Rings[maxDepth] + o.NodeRadius + o.LabelRoom
+	for _, p := range l.Nodes[1:] {
+		if p.Node.Leaf() {
+			end := p.Radius + o.NodeRadius + LeafLabelGap + LabelWidth(LabelText(p.Node)) + 4
+			l.Extent = math.Max(l.Extent, end)
+		}
+	}
 	return l
+}
+
+// Gaps between a node's circle and its label, and between an internal
+// node's label and the comb's arc, in user units.
+const (
+	LeafLabelGap  = 4.0
+	InnerLabelGap = 2.0
+	InnerLabelEnd = 6.0
+)
+
+// Mid returns the radius of the arc joining the depth-d ring to the next,
+// or 0 if d is the outermost ring.
+func (l *Layout) Mid(d int) float64 {
+	if d <= 0 || d+1 >= len(l.Rings) {
+		return 0
+	}
+	return (l.Rings[d] + l.Rings[d+1]) / 2
 }
 
 // Pt is a point.

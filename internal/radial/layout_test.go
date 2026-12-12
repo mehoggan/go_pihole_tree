@@ -126,3 +126,39 @@ func TestSegsIntersect(t *testing.T) {
 		}
 	}
 }
+
+func TestLabelText(t *testing.T) {
+	leaf := &data.Node{Label: "www", Path: "www.example.com"}
+	more := &data.Node{Label: "+more", Path: "example.com/+more", More: 12}
+	inner := &data.Node{Label: "a-very-long-internal-label-part", Path: "x", Children: []*data.Node{leaf}}
+	for n, want := range map[*data.Node]string{
+		leaf:  "www.example.com",
+		more:  "+12 more",
+		inner: "a-very-long-internal-la…",
+	} {
+		if got := LabelText(n); got != want {
+			t.Errorf("LabelText(%s) = %q, want %q", n.Path, got, want)
+		}
+	}
+	long := &data.Node{Path: "0123456789012345678901234567890123456789.registered-domain.com"}
+	got := []rune(LabelText(long))
+	if len(got) != MaxLeafChars || string(got[len(got)-22:]) != "registered-domain.com" && string(got[len(got)-21:]) != "registered-domain.com" {
+		t.Errorf("long leaf label %q: want %d chars ending in the registered domain", string(got), MaxLeafChars)
+	}
+}
+
+// Internal labels must end before their comb's arc: the band is widened
+// to fit them rather than truncating.
+func TestRings_FitInnerLabels(t *testing.T) {
+	long := "abcdefghijklmnopqrstuvwx" // MaxInnerChars
+	root := node("com", 0, node(long, 1, node("a", 2, node("b", 3)), node("c", 2)))
+	l := Compute(root, DefaultOptions())
+	if err := l.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	p := l.Nodes[1]
+	end := p.Radius + l.Opts.NodeRadius + InnerLabelGap + LabelWidth(long)
+	if end > l.Mid(1)-InnerLabelEnd+1e-9 {
+		t.Errorf("label ends at %.1f, past arc at %.1f", end, l.Mid(1))
+	}
+}
