@@ -2,6 +2,9 @@
 :root{--fg:#0f172a;--muted:#64748b;--line:#e2e8f0;--red:#d62728;--bg:#f8fafc}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--fg);background:var(--bg)}
+nav.toplevel{display:flex;gap:4px;padding:8px 20px;border-bottom:1px solid var(--line);background:#fff}
+nav.toplevel a{padding:4px 10px;border-radius:6px;text-decoration:none;color:var(--muted);font-size:13px;font-weight:600}
+nav.toplevel a.active{background:#dbeafe;color:#1d4ed8}
 header{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px;padding:12px 20px;border-bottom:1px solid var(--line);background:#fff}
 form.range{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-left:auto;font-size:13px}
 form.range input[type=date]{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg)}
@@ -59,4 +62,7 @@ g.node.pinned circle{stroke:#f59e0b;stroke-width:4}
 .zoomtools button{width:28px;height:28px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:16px;line-height:1;cursor:pointer;color:var(--fg)}
 .zoomtools button:hover{background:var(--bg)}
 a{color:#1d4ed8}
+.barchart{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto}
+.barchart svg.graph{display:block}
+select{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg)}
 </style>{{end}}

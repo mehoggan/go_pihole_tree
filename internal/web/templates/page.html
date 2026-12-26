@@ -5,6 +5,7 @@
 {{if .RefreshSecs}}<noscript><meta http-equiv="refresh" content="{{.RefreshSecs}}"></noscript>{{end}}
 <title>{{if .Active}}{{.Active.Client.IP}} · {{end}}Pi-hole domain graph</title>
 {{template "style"}}</head><body>
+{{template "toplevel" "domains"}}
 <header><h1>Pi-hole domain graph</h1>
 <span class="meta">{{if not .Snap.Built.IsZero}}{{.Label}} · as of {{.Snap.Built.Format "Mon Jan 2 3:04 PM"}} · built in {{.Snap.Took.Round 1000000}}{{end}}</span>
 {{template "range" .RangeView}}</header>

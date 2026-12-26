@@ -304,3 +304,139 @@ func FlaggedDomains(root *Node) []*Node {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Flagged > out[j].Flagged })
 	return out
 }
+
+// MinBucketSeconds is the narrowest bucket Activity can report: the
+// collector's own client_interval_hits granularity. A wider bucket must be
+// a whole multiple of it.
+const MinBucketSeconds = 15 * 60
+
+// Interval is one bucketSecs-wide time window's per-client hit counts,
+// summed across Pi-holes. Hits is nil (not empty) for a window no client
+// had any traffic in.
+type Interval struct {
+	Start time.Time
+	Hits  map[string]int // client_ip -> hits
+}
+
+// Label formats Start as e.g. "Mon Jan 2 3:04 PM".
+func (b Interval) Label() string { return b.Start.Format("Mon Jan 2 3:04 PM") }
+
+// ActivitySeries names one bar-chart series: a client IP (and its name, if
+// known) and its total hits across Activity's buckets, busiest first.
+type ActivitySeries struct {
+	IP   string
+	Name string
+	Hits int
+}
+
+// Activity buckets client_interval_hits into bucketSecs-wide windows
+// spanning r (whose days are in loc, matching the collector's TZ_NAME),
+// oldest first -- including windows with no traffic at all, so gaps are
+// visible rather than compressed away. bucketSecs must be a positive
+// multiple of MinBucketSeconds. It also returns every client with any
+// traffic in r, busiest first, for a stable series order/legend.
+func (s *Store) Activity(r Range, bucketSecs int64, loc *time.Location) ([]Interval, []ActivitySeries, error) {
+	if bucketSecs <= 0 || bucketSecs%MinBucketSeconds != 0 {
+		return nil, nil, fmt.Errorf("bucketSecs %d must be a positive multiple of %d", bucketSecs, MinBucketSeconds)
+	}
+	from, err := time.ParseInLocation("2006-01-02", r.From, loc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("bad from %q: %w", r.From, err)
+	}
+	to, err := time.ParseInLocation("2006-01-02", r.To, loc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("bad to %q: %w", r.To, err)
+	}
+	to = to.AddDate(0, 0, 1) // exclusive end of day
+
+	rows, err := s.db.Query(`
+		SELECT d.client_ip, COALESCE(c.name, ''), d.interval_ts, d.hits
+		FROM client_interval_hits d LEFT JOIN clients c ON c.ip = d.client_ip
+		WHERE d.interval_ts >= ? AND d.interval_ts < ?`, from.Unix(), to.Unix())
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	names := map[string]string{}
+	totals := map[string]int{}
+	byBucket := map[int64]map[string]int{}
+	for rows.Next() {
+		var ip, name string
+		var ts int64
+		var hits int
+		if err := rows.Scan(&ip, &name, &ts, &hits); err != nil {
+			return nil, nil, err
+		}
+		b := ts - ts%bucketSecs
+		if byBucket[b] == nil {
+			byBucket[b] = map[string]int{}
+		}
+		byBucket[b][ip] += hits
+		totals[ip] += hits
+		if name != "" {
+			names[ip] = name
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	var buckets []Interval
+	for t := from.Unix(); t < to.Unix(); t += bucketSecs {
+		buckets = append(buckets, Interval{Start: time.Unix(t, 0).In(loc), Hits: byBucket[t]})
+	}
+
+	series := make([]ActivitySeries, 0, len(totals))
+	for ip, hits := range totals {
+		series = append(series, ActivitySeries{IP: ip, Name: names[ip], Hits: hits})
+	}
+	sort.SliceStable(series, func(i, j int) bool {
+		if series[i].Hits != series[j].Hits {
+			return series[i].Hits > series[j].Hits
+		}
+		return series[i].IP < series[j].IP
+	})
+	return buckets, series, nil
+}
+
+// GroupSeries caps series (already busiest-first, as Activity returns it)
+// to at most max entries, folding the rest into one trailing "Other" entry
+// (IP "") so a chart never has to invent a color for a 9th-or-later
+// device. A list already at or under max is returned unchanged.
+func GroupSeries(series []ActivitySeries, max int) []ActivitySeries {
+	if max < 1 || len(series) <= max {
+		return series
+	}
+	kept := append([]ActivitySeries{}, series[:max-1]...)
+	other := ActivitySeries{Name: "Other"}
+	for _, s := range series[max-1:] {
+		other.Hits += s.Hits
+	}
+	return append(kept, other)
+}
+
+// SlotHits returns, for one Interval, the hit count for each entry of
+// series (aligned by index): a client's hits go to its own entry, or into
+// the "Other" entry (IP "") if series was capped with GroupSeries and the
+// client didn't make the cut; 0 if neither is present.
+func (b Interval) SlotHits(series []ActivitySeries) []int {
+	out := make([]int, len(series))
+	slot := map[string]int{}
+	other := -1
+	for i, s := range series {
+		if s.IP == "" {
+			other = i
+			continue
+		}
+		slot[s.IP] = i
+	}
+	for ip, hits := range b.Hits {
+		if i, ok := slot[ip]; ok {
+			out[i] += hits
+		} else if other >= 0 {
+			out[other] += hits
+		}
+	}
+	return out
+}
