@@ -10,7 +10,7 @@
 <span class="meta">{{if not .Snap.Built.IsZero}}{{.Label}} · as of {{.Snap.Built.Format "Mon Jan 2 3:04 PM"}} · built in {{.Snap.Took.Round 1000000}}{{end}}</span>
 {{template "range" .RangeView}}</header>
 {{if .Snap.Problem}}<div class="problem">{{.Snap.Problem}}</div>{{end}}
-<nav class="tabs">{{range .Snap.Tabs}}<a href="/?ip={{.Client.IP}}{{template "rq" $.RangeView}}" class="{{if eq . $.Active}}active{{end}}{{if not .Client.Hits}} idle{{end}}"{{if not .Client.Hits}} title="no queries {{$.Label}}; last seen {{.Client.LastDay}}"{{end}}>{{.Client.IP}}{{with .Client.Name}} <span class="n">{{.}}</span>{{end}}<span class="n">{{if .Client.Hits}}{{.Client.Hits}}{{else}}–{{end}}</span>{{if .Client.Flagged}}<span class="badge" title="flagged queries">{{.Client.Flagged}}</span>{{end}}</a>{{end}}</nav>
+<nav class="tabs">{{range .Snap.Tabs}}<a href="/?ip={{.Client.IP}}{{template "rq" $.RangeView}}" class="{{if eq . $.Active}}active{{end}}{{if not .Client.Hits}} idle{{end}}"{{if not .Client.Hits}} title="no queries {{$.Label}}; last seen {{.Client.LastDay}}"{{end}}>{{.Client.IP}}{{with .Client.Name}} <span class="n">{{.}}</span>{{end}}<span class="n">({{if .Client.Hits}}{{.Client.Hits}}{{else}}–{{end}})</span>{{if .Client.Flagged}}<span class="badge" title="flagged queries">{{.Client.Flagged}}</span>{{end}}</a>{{end}}</nav>
 <main>
 {{with .Active}}
 {{if .Panes}}

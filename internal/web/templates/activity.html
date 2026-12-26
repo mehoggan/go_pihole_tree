@@ -12,7 +12,7 @@
 <main>
 {{if .Total}}
 <p class="summary">{{.Total}} queries {{.Label}} across {{len .Legend}} device(s), bucketed every {{.IntervalMinutes}} minutes.</p>
-<div class="legend">{{range .Legend}}<span>{{if .IP}}<a href="/?ip={{.IP}}" title="Open {{.IP}} on the Domains tab"><span class="dot" style="background:{{.Color}}"></span>{{.Label}}</a>{{else}}<span class="dot" style="background:{{.Color}}"></span>{{.Label}}{{end}} <span class="n">{{.Hits}}</span></span>{{end}}</div>
+<div class="legend">{{range .Legend}}<span>{{if .IP}}<a href="/?ip={{.IP}}" title="Open {{.IP}} on the Domains tab"><span class="dot" style="background:{{.Color}}"></span>{{.Label}}</a>{{else}}<span class="dot" style="background:{{.Color}}"></span>{{.Label}}{{end}} <span class="n">({{.Hits}})</span></span>{{end}}</div>
 <div class="barchart">{{.SVG}}</div>
 {{else}}<div class="nodata"><p>No traffic in this range.</p></div>{{end}}
 {{with .Detail}}
