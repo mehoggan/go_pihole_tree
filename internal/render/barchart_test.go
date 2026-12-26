@@ -29,6 +29,35 @@ func TestBarChart_DrawsOneSegmentPerClientAndSkipsIdleBuckets(t *testing.T) {
 	}
 }
 
+func TestBarChart_XAxisIncludesDateWhenRangeSpansMultipleDays(t *testing.T) {
+	series := []data.ActivitySeries{{IP: "a", Hits: 1}}
+	sameDay := []data.Interval{
+		{Start: time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}},
+		{Start: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}},
+	}
+	svg := BarChart(sameDay, series, nil)
+	// The hover tooltip always carries the full date (it's a <title>, not
+	// an axis tick); only the visible x-axis tick text should stay
+	// date-free for a single day.
+	if strings.Contains(svg, ">Dec 11 8:00 AM<") {
+		t.Errorf("a single-day range shouldn't need the date on its ticks:\n%s", svg)
+	}
+	if !strings.Contains(svg, ">8:00 AM<") {
+		t.Errorf("want a plain time tick, got:\n%s", svg)
+	}
+
+	multiDay := []data.Interval{
+		{Start: time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}},
+		{Start: time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}},
+	}
+	svg = BarChart(multiDay, series, nil)
+	for _, want := range []string{">Dec 11 8:00 AM<", ">Dec 12 8:00 AM<"} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("multi-day range missing dated tick %q:\n%s", want, svg)
+		}
+	}
+}
+
 func TestBarChart_OtherSeriesUsesMutedColorNotAPaletteSlot(t *testing.T) {
 	series := data.GroupSeries([]data.ActivitySeries{{IP: "a", Hits: 3}, {IP: "b", Hits: 2}, {IP: "c", Hits: 1}}, 2)
 	buckets := []data.Interval{{Hits: map[string]int{"a": 3, "b": 2, "c": 1}}}

@@ -130,6 +130,12 @@ func BarChart(buckets []data.Interval, series []data.ActivitySeries, link LinkFo
 	if n := len(buckets); n > maxXLabels {
 		every = (n + maxXLabels - 1) / maxXLabels
 	}
+	// A range spanning more than one calendar day needs the date on every
+	// tick -- "3:00 PM" repeats once per day and can't tell them apart.
+	tickFormat := "3:04 PM"
+	if len(buckets) > 0 && buckets[0].Start.Format("2006-01-02") != buckets[len(buckets)-1].Start.Format("2006-01-02") {
+		tickFormat = "Jan 2 3:04 PM"
+	}
 	for i, bucket := range buckets {
 		x := marginLeft + float64(i)*slotW + barGap/2
 		hits := bucket.SlotHits(series)
@@ -170,7 +176,7 @@ func BarChart(buckets []data.Interval, series []data.ActivitySeries, link LinkFo
 		}
 		if i%every == 0 {
 			fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" text-anchor="middle" fill="#898781">%s</text>`,
-				x+barMaxWidth/2, marginTop+innerH+16, html.EscapeString(bucket.Start.Format("3:04 PM")))
+				x+barMaxWidth/2, marginTop+innerH+16, html.EscapeString(bucket.Start.Format(tickFormat)))
 		}
 	}
 
