@@ -2,6 +2,7 @@ package data
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ import (
 const activitySchema = `
 CREATE TABLE client_interval_hits (source TEXT, client_ip TEXT, interval_ts INTEGER, hits INTEGER,
   PRIMARY KEY (source, client_ip, interval_ts));
+CREATE TABLE client_interval_queries (source TEXT, client_ip TEXT, interval_ts INTEGER, domain TEXT, hits INTEGER, blocked_hits INTEGER,
+  PRIMARY KEY (source, client_ip, interval_ts, domain));
 CREATE TABLE clients (ip TEXT PRIMARY KEY, name TEXT, last_seen TIMESTAMP);`
 
 func seedActivity(t *testing.T, rows [][4]any, extra ...string) *Store {
@@ -148,5 +151,55 @@ func TestInterval_SlotHitsUnknownClientWithoutOtherIsDropped(t *testing.T) {
 	got := b.SlotHits(series)
 	if len(got) != 1 || got[0] != 5 {
 		t.Errorf("SlotHits = %v, want [5] (no Other slot to catch \"stranger\")", got)
+	}
+}
+
+func TestOtherIPs(t *testing.T) {
+	series := []ActivitySeries{{IP: "a"}, {IP: "b"}, {IP: "c"}, {IP: "d"}}
+	if got := OtherIPs(series, 3); len(got) != 2 || got[0] != "c" || got[1] != "d" {
+		t.Errorf("OtherIPs(series, 3) = %v, want [c d]", got)
+	}
+	if got := OtherIPs(series, 4); got != nil {
+		t.Errorf("OtherIPs under the cap = %v, want nil", got)
+	}
+}
+
+// queryRow is one client_interval_queries row to seed via seedActivity's
+// extra SQL statements.
+func queryRow(source, clientIP string, ts int64, domain string, hits, blocked int) string {
+	return fmt.Sprintf(`INSERT INTO client_interval_queries (source, client_ip, interval_ts, domain, hits, blocked_hits) VALUES ('%s','%s',%d,'%s',%d,%d)`,
+		source, clientIP, ts, domain, hits, blocked)
+}
+
+func TestIntervalQueries_SumsAcrossRequestedClientsWithinTheWindow(t *testing.T) {
+	const ts = 1788566400 // some 15-minute boundary
+	s := seedActivity(t, nil,
+		queryRow("pi1", "10.0.0.5", ts, "example.com", 3, 0),
+		queryRow("pi1", "10.0.0.9", ts, "example.com", 2, 0),      // another client, same window+domain: sums
+		queryRow("pi1", "10.0.0.5", ts, "ads.example.com", 1, 1),  // blocked
+		queryRow("pi1", "10.0.0.5", ts+900, "later.com", 9, 0),    // next window: excluded
+		queryRow("pi1", "10.0.0.1", ts, "nobody-asked.com", 5, 0), // client not requested: excluded
+	)
+
+	got, err := s.IntervalQueries([]string{"10.0.0.5", "10.0.0.9"}, ts, 900)
+	if err != nil {
+		t.Fatalf("IntervalQueries: %v", err)
+	}
+	want := []QueryRow{{Domain: "example.com", Hits: 5}, {Domain: "ads.example.com", Hits: 1, Blocked: 1}}
+	if len(got) != len(want) {
+		t.Fatalf("IntervalQueries = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestIntervalQueries_EmptyIPsSkipsTheQuery(t *testing.T) {
+	s := seedActivity(t, nil)
+	got, err := s.IntervalQueries(nil, 0, 900)
+	if err != nil || got != nil {
+		t.Errorf("IntervalQueries(nil, ...) = %v, %v; want nil, nil", got, err)
 	}
 }

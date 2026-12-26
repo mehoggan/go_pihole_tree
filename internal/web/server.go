@@ -503,6 +503,7 @@ type activityData struct {
 	Legend          []LegendEntry
 	Total           int
 	SVG             template.HTML
+	Detail          *ActivityDetail
 	Problem         string
 }
 
@@ -536,17 +537,18 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read the database", http.StatusInternalServerError)
 		return
 	}
-	buckets, series, err := st.Activity(rng, int64(minutes)*60, s.Location)
+	bucketSecs := int64(minutes) * 60
+	buckets, series, err := st.Activity(rng, bucketSecs, s.Location) // series: ungrouped, busiest first
 	if err != nil {
 		s.Log.Error("activity", "range", rng, "interval", minutes, "err", err)
 		http.Error(w, "could not read the database", http.StatusInternalServerError)
 		return
 	}
-	series = data.GroupSeries(series, maxActivitySeries)
+	grouped := data.GroupSeries(series, maxActivitySeries)
 
-	legend := make([]LegendEntry, len(series))
+	legend := make([]LegendEntry, len(grouped))
 	total := 0
-	for i, ser := range series {
+	for i, ser := range grouped {
 		legend[i] = LegendEntry{IP: ser.IP, Label: render.SeriesLabel(ser), Color: render.ColorFor(ser, i), Hits: ser.Hits}
 		total += ser.Hits
 	}
@@ -559,7 +561,74 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		Total:           total,
 	}
 	if total > 0 {
-		v.SVG = template.HTML(render.BarChart(buckets, series)) //nolint:gosec // generated, all text escaped
+		link := func(start time.Time, ip string) string {
+			return activityDetailLink(rng, minutes, start, ip)
+		}
+		v.SVG = template.HTML(render.BarChart(buckets, grouped, link)) //nolint:gosec // generated, all text escaped
 	}
+	v.Detail = s.activityDetail(st, r.URL.Query(), series, bucketSecs)
 	s.exec(w, "activity.html", v)
+}
+
+// otherSentinel stands in for the empty IP ("Other", see data.GroupSeries)
+// in URLs, where an empty query value is indistinguishable from absent.
+const otherSentinel = "other"
+
+// activityDetailLink is the href a bar segment's click opens: the current
+// range and interval, plus which bucket and client to list. #detail
+// scrolls the list into view without any JS.
+func activityDetailLink(rng data.Range, minutes int, start time.Time, ip string) string {
+	if ip == "" {
+		ip = otherSentinel
+	}
+	v := url.Values{"from": {rng.From}, "to": {rng.To}, "interval": {strconv.Itoa(minutes)},
+		"detail_ts": {strconv.FormatInt(start.Unix(), 10)}, "detail_ip": {ip}}
+	return "/activity?" + v.Encode() + "#detail"
+}
+
+// ActivityDetail is the clicked bar segment's domain list, below the
+// chart.
+type ActivityDetail struct {
+	Label      string // device name/IP, or "Other"
+	Start, End time.Time
+	Rows       []data.QueryRow
+}
+
+// activityDetail reads detail_ts/detail_ip from q and, if both are
+// present and valid, looks up that bucket's domains for that client (or,
+// for otherSentinel, every client GroupSeries folded into "Other"). Any
+// problem (missing/malformed params, a query error, or a window where
+// query-level detail was never recorded) yields a nil Detail rather than
+// failing the page -- the chart itself is unaffected.
+func (s *Server) activityDetail(st *data.Store, q url.Values, series []data.ActivitySeries, bucketSecs int64) *ActivityDetail {
+	tsStr, ip := q.Get("detail_ts"), q.Get("detail_ip")
+	if tsStr == "" || ip == "" {
+		return nil
+	}
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil {
+		return nil
+	}
+	var ips []string
+	var label string
+	if ip == otherSentinel {
+		ips = data.OtherIPs(series, maxActivitySeries)
+		label = "Other"
+	} else {
+		ips = []string{ip}
+		label = ip
+		for _, ser := range series {
+			if ser.IP == ip {
+				label = render.SeriesLabel(ser)
+				break
+			}
+		}
+	}
+	rows, err := st.IntervalQueries(ips, ts, bucketSecs)
+	if err != nil {
+		s.Log.Error("activity: detail", "ts", ts, "ip", ip, "err", err)
+		return nil
+	}
+	start := time.Unix(ts, 0).In(s.Location)
+	return &ActivityDetail{Label: label, Start: start, End: start.Add(time.Duration(bucketSecs) * time.Second), Rows: rows}
 }

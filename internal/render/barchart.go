@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"time"
 
 	"github.com/mehoggan/go_pihole_tree/internal/data"
 )
@@ -68,13 +69,20 @@ func niceCeil(x float64) float64 {
 	return 10 * mag
 }
 
+// LinkFor builds the href for one bar segment -- its bucket's start time
+// and that series' client IP ("" for the synthetic "Other" entry) -- so a
+// click can open a detail list elsewhere on the page. A nil LinkFor (see
+// BarChart) draws plain, unlinked segments.
+type LinkFor func(start time.Time, ip string) string
+
 // BarChart renders buckets as a stacked bar chart, one bar per bucket and
 // one stacked segment per entry of series (same order and color slot for
 // every bucket, so a series' color never shifts). series should already
 // be capped with data.GroupSeries. A caller-provided legend (the page's
 // existing .legend/.dot markup) names the colors; this draws no legend of
-// its own.
-func BarChart(buckets []data.Interval, series []data.ActivitySeries) string {
+// its own. If link is non-nil, every segment becomes a clickable <a> built
+// from it; pass nil for a static chart.
+func BarChart(buckets []data.Interval, series []data.ActivitySeries, link LinkFor) string {
 	plotW := marginLeft + marginRight + float64(len(buckets))*(barMaxWidth+barGap)
 	if plotW < 280 {
 		plotW = 280
@@ -142,13 +150,22 @@ func BarChart(buckets []data.Interval, series []data.ActivitySeries) string {
 				h -= barGap / 2
 			}
 			info := fmt.Sprintf("%s: %d queries at %s", SeriesLabel(series[si]), n, bucket.Label())
-			fmt.Fprintf(&b, `<g><title>%s</title>`, html.EscapeString(info))
+			tag := "g"
+			var href string
+			if link != nil {
+				tag, href = "a", link(bucket.Start, series[si].IP)
+			}
+			fmt.Fprintf(&b, `<%s`, tag)
+			if href != "" {
+				fmt.Fprintf(&b, ` href="%s"`, html.EscapeString(href))
+			}
+			fmt.Fprintf(&b, `><title>%s</title>`, html.EscapeString(info))
 			if top {
 				b.WriteString(roundedTopRect(x, segTop, barMaxWidth, h, barCornerR, ColorFor(series[si], si)))
 			} else {
 				fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>`, x, segTop, barMaxWidth, h, ColorFor(series[si], si))
 			}
-			b.WriteString(`</g>`)
+			fmt.Fprintf(&b, `</%s>`, tag)
 			top = false
 		}
 		if i%every == 0 {

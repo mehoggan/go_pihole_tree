@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -439,4 +440,59 @@ func (b Interval) SlotHits(series []ActivitySeries) []int {
 		}
 	}
 	return out
+}
+
+// OtherIPs returns the IPs GroupSeries(series, max) would fold into its
+// synthetic "Other" entry: empty unless series has more than max entries.
+func OtherIPs(series []ActivitySeries, max int) []string {
+	if max < 1 || len(series) <= max {
+		return nil
+	}
+	out := make([]string, 0, len(series)-(max-1))
+	for _, s := range series[max-1:] {
+		out = append(out, s.IP)
+	}
+	return out
+}
+
+// QueryRow is one domain looked up by one or more clients within an
+// Activity bucket, busiest first.
+type QueryRow struct {
+	Domain  string
+	Hits    int
+	Blocked int // subset of Hits Pi-hole blocked
+}
+
+// IntervalQueries returns every domain any of ips looked up in the
+// bucketSecs-wide window starting at ts (Unix seconds, UTC -- an
+// Interval.Start converted back with .Unix()), busiest first. Empty ips
+// returns an empty result without touching the database.
+func (s *Store) IntervalQueries(ips []string, ts, bucketSecs int64) ([]QueryRow, error) {
+	if len(ips) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(ips))
+	args := make([]any, 0, len(ips)+2)
+	args = append(args, ts, ts+bucketSecs)
+	for i, ip := range ips {
+		placeholders[i] = "?"
+		args = append(args, ip)
+	}
+	rows, err := s.db.Query(fmt.Sprintf(`
+		SELECT domain, SUM(hits), SUM(blocked_hits) FROM client_interval_queries
+		WHERE interval_ts >= ? AND interval_ts < ? AND client_ip IN (%s)
+		GROUP BY domain ORDER BY SUM(hits) DESC, domain`, strings.Join(placeholders, ",")), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueryRow
+	for rows.Next() {
+		var q QueryRow
+		if err := rows.Scan(&q.Domain, &q.Hits, &q.Blocked); err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
 }

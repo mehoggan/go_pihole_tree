@@ -14,7 +14,7 @@ func TestBarChart_DrawsOneSegmentPerClientAndSkipsIdleBuckets(t *testing.T) {
 		{Start: time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"10.0.0.5": 7, "10.0.0.9": 2}},
 		{Start: time.Date(2026, 12, 11, 8, 15, 0, 0, time.UTC)}, // no traffic
 	}
-	svg := BarChart(buckets, series)
+	svg := BarChart(buckets, series, nil)
 
 	if !strings.HasPrefix(svg, "<svg ") || !strings.HasSuffix(svg, "</svg>") {
 		t.Fatalf("not a well-formed svg: %q", svg[:40])
@@ -32,9 +32,58 @@ func TestBarChart_DrawsOneSegmentPerClientAndSkipsIdleBuckets(t *testing.T) {
 func TestBarChart_OtherSeriesUsesMutedColorNotAPaletteSlot(t *testing.T) {
 	series := data.GroupSeries([]data.ActivitySeries{{IP: "a", Hits: 3}, {IP: "b", Hits: 2}, {IP: "c", Hits: 1}}, 2)
 	buckets := []data.Interval{{Hits: map[string]int{"a": 3, "b": 2, "c": 1}}}
-	svg := BarChart(buckets, series)
+	svg := BarChart(buckets, series, nil)
 	if !strings.Contains(svg, `fill="`+colOther+`"`) {
 		t.Errorf("Other segment should use colOther, got:\n%s", svg)
+	}
+}
+
+func TestBarChart_LinksSegmentsWhenLinkIsSet(t *testing.T) {
+	series := data.GroupSeries([]data.ActivitySeries{{IP: "a", Hits: 3}, {IP: "b", Hits: 2}, {IP: "c", Hits: 1}}, 2)
+	start := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	buckets := []data.Interval{{Start: start, Hits: map[string]int{"a": 3, "b": 2, "c": 1}}}
+
+	var got []struct {
+		start time.Time
+		ip    string
+	}
+	link := func(s time.Time, ip string) string {
+		got = append(got, struct {
+			start time.Time
+			ip    string
+		}{s, ip})
+		if ip == "" {
+			return "/activity?detail_ip=other"
+		}
+		return "/activity?detail_ip=" + ip
+	}
+	svg := BarChart(buckets, series, link)
+
+	if !strings.Contains(svg, `<a href="/activity?detail_ip=a">`) {
+		t.Errorf("want a's segment linked, got:\n%s", svg)
+	}
+	if !strings.Contains(svg, `<a href="/activity?detail_ip=other">`) {
+		t.Errorf("want Other's segment linked, got:\n%s", svg)
+	}
+	if strings.Contains(svg, "<g><title>") {
+		t.Error("every segment should be an <a>, not a <g>, when link is set")
+	}
+	if len(got) != 2 {
+		t.Fatalf("link called %d times, want 2 (one per segment)", len(got))
+	}
+	for _, call := range got {
+		if !call.start.Equal(start) {
+			t.Errorf("link called with start = %v, want %v", call.start, start)
+		}
+	}
+}
+
+func TestBarChart_NoLinkDrawsPlainGroups(t *testing.T) {
+	series := []data.ActivitySeries{{IP: "a", Hits: 3}}
+	buckets := []data.Interval{{Hits: map[string]int{"a": 3}}}
+	svg := BarChart(buckets, series, nil)
+	if strings.Contains(svg, "<a ") {
+		t.Errorf("no link means no <a> elements, got:\n%s", svg)
 	}
 }
 
