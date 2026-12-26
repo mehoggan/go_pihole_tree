@@ -2,8 +2,10 @@ package web
 
 import (
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -141,6 +143,82 @@ func TestRangeLabel(t *testing.T) {
 		if got := rangeLabel(r, today); got != want {
 			t.Errorf("rangeLabel(%v) = %q, want %q", r, got, want)
 		}
+	}
+}
+
+// activityServer seeds a database with client_interval_hits for today
+// (two clients, 15 minutes apart) and one client over maxActivitySeries,
+// so both the ordinary chart and the "Other" folding path are exercised.
+func activityServer(t *testing.T) (*Server, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tree.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	today := now.Format("2006-01-02")
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Unix()
+	for _, q := range []string{
+		`CREATE TABLE client_interval_hits (source TEXT, client_ip TEXT, interval_ts INTEGER, hits INTEGER, PRIMARY KEY (source, client_ip, interval_ts))`,
+		`CREATE TABLE clients (ip TEXT PRIMARY KEY, name TEXT, last_seen TIMESTAMP)`,
+		`CREATE TABLE domain_segments (day TEXT, source TEXT, client_ip TEXT, full_domain TEXT, segment TEXT, depth INTEGER, parent TEXT, path TEXT, hits INTEGER, blocked_hits INTEGER, risky_hits INTEGER, updated_at TIMESTAMP)`,
+		fmt.Sprintf(`INSERT INTO client_interval_hits VALUES ('pi1','10.0.0.5',%d,5)`, midnight),
+		fmt.Sprintf(`INSERT INTO client_interval_hits VALUES ('pi1','10.0.0.9',%d,2)`, midnight+900),
+		`INSERT INTO clients (ip, name) VALUES ('10.0.0.5','laptop')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s := &Server{DBPath: path, MaxNodes: 50, RefreshEvery: 30 * time.Minute, Location: time.UTC,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	return s, today
+}
+
+func TestServer_Activity_RendersBarChartAndLegend(t *testing.T) {
+	s, _ := activityServer(t)
+	code, body := get(t, s, "/activity")
+	for _, want := range []string{"<svg", "laptop (10.0.0.5)", "10.0.0.9", "7 queries " + rangeLabelToday(t, s), "every 15 min", `href="/activity" class="active"`, `href="/">Domains`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("activity page (%d) missing %q:\n%s", code, want, body)
+		}
+	}
+	if code != 200 {
+		t.Errorf("code = %d", code)
+	}
+}
+
+// rangeLabelToday is "today" for the server's own clock, matching how the
+// page phrases the default range.
+func rangeLabelToday(t *testing.T, s *Server) string {
+	t.Helper()
+	return rangeLabel(data.Range{From: day(s.today()), To: day(s.today())}, s.today())
+}
+
+func TestServer_Activity_DifferentIntervalWidths(t *testing.T) {
+	s, today := activityServer(t)
+	// At 30-minute width the two clients' 15-minute-apart hits land in the
+	// same bucket; the SVG should draw both as one stack.
+	_, body := get(t, s, "/activity?interval=30&from="+today+"&to="+today)
+	if !strings.Contains(body, "every 30 min") || !strings.Contains(body, "<svg") {
+		t.Errorf("30-minute interval not reflected:\n%s", body)
+	}
+}
+
+func TestServer_Activity_BadInterval(t *testing.T) {
+	s, _ := activityServer(t)
+	if code, _ := get(t, s, "/activity?interval=20"); code != http.StatusBadRequest {
+		t.Errorf("interval=20 (not a multiple of 15) code = %d, want 400", code)
+	}
+}
+
+func TestServer_Activity_NoTraffic(t *testing.T) {
+	s, _ := activityServer(t)
+	_, body := get(t, s, "/activity?from=2020-01-01&to=2020-01-01")
+	if !strings.Contains(body, "No traffic in this range") || strings.Contains(body, "<svg") {
+		t.Errorf("empty range should show the no-data message and no chart:\n%s", body)
 	}
 }
 

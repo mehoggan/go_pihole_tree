@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"time"
 
@@ -291,11 +292,35 @@ func (s *Server) parseRange(q url.Values) (r data.Range, custom bool, err error)
 	return r, r != (data.Range{From: today, To: today}), nil
 }
 
+// activityIntervalOptions are the bucket widths (minutes) offered in the
+// Activity view's picker, each a multiple of data.MinBucketSeconds (15).
+var activityIntervalOptions = []int{15, 30, 45, 60, 90, 120}
+
+// maxActivitySeries caps how many devices the Activity chart draws as
+// their own color; the rest fold into one "Other" bar segment (see
+// data.GroupSeries) rather than inventing a 9th hue.
+const maxActivitySeries = 8
+
+// parseInterval reads "interval" (minutes) from q: a positive multiple of
+// 15 up to a day, default 15.
+func (s *Server) parseInterval(q url.Values) (int, error) {
+	v := q.Get("interval")
+	if v == "" {
+		return 15, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 || n%15 != 0 || n > 24*60 {
+		return 0, errBadRange(fmt.Sprintf("bad interval %q: want a positive multiple of 15 minutes, up to 1440", v))
+	}
+	return n, nil
+}
+
 // Handler returns the HTTP routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /pane", s.pane)
+	mux.HandleFunc("GET /activity", s.activity)
 	mux.HandleFunc("GET /favicon.svg", asset("image/svg+xml", faviconSVG))
 	mux.HandleFunc("GET /favicon.ico", asset("image/x-icon", faviconICO))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -329,11 +354,10 @@ type RangeView struct {
 	RefreshSecs int // 0 when the range ends before today (nothing will change)
 }
 
-func (s *Server) viewOf(snap *Snapshot, custom bool, ip string) RangeView {
+func (s *Server) viewOf(r data.Range, oldest string, custom bool, ip string) RangeView {
 	t := s.today()
 	today := day(t)
-	r := snap.Range
-	v := RangeView{IP: ip, Range: r, Custom: custom, Today: today, Oldest: snap.Oldest, Label: rangeLabel(r, t)}
+	v := RangeView{IP: ip, Range: r, Custom: custom, Today: today, Oldest: oldest, Label: rangeLabel(r, t)}
 	if v.Oldest == "" || v.Oldest > r.From {
 		v.Oldest = min(r.From, today)
 	}
@@ -417,7 +441,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if active != nil {
 		ip = active.Client.IP
 	}
-	s.exec(w, "page.html", pageData{Snap: snap, Active: active, RangeView: s.viewOf(snap, custom, ip)})
+	s.exec(w, "page.html", pageData{Snap: snap, Active: active, RangeView: s.viewOf(snap.Range, snap.Oldest, custom, ip)})
 }
 
 func (s *Server) pane(w http.ResponseWriter, r *http.Request) {
@@ -447,7 +471,7 @@ func (s *Server) pane(w http.ResponseWriter, r *http.Request) {
 				Tab  *Tab
 				Pane *Pane
 				RangeView
-			}{tab, &tab.Panes[i], s.viewOf(snap, custom, tab.Client.IP)})
+			}{tab, &tab.Panes[i], s.viewOf(snap.Range, snap.Oldest, custom, tab.Client.IP)})
 			return
 		}
 	}
@@ -459,4 +483,81 @@ func (s *Server) exec(w http.ResponseWriter, name string, v any) {
 	if err := tmpl.ExecuteTemplate(w, name, v); err != nil {
 		s.Log.Error("template", "name", name, "err", err)
 	}
+}
+
+// LegendEntry is one series in the Activity chart's HTML legend (the page
+// draws it, not the SVG -- see render.BarChart).
+type LegendEntry struct {
+	Label string
+	Color string
+	Hits  int
+}
+
+// activityData is what activity.html needs.
+type activityData struct {
+	RangeView
+	IntervalMinutes int
+	IntervalOptions []int
+	Legend          []LegendEntry
+	Total           int
+	SVG             template.HTML
+	Problem         string
+}
+
+// activity serves the per-device traffic bar chart: how many queries each
+// device made in bucketed windows of IntervalMinutes across the selected
+// range. Unlike the Domains view, this is built fresh per request (the
+// underlying query is cheap) rather than cached in a Snapshot.
+func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
+	rng, custom, err := s.parseRange(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	minutes, err := s.parseInterval(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	st, err := data.Open(s.DBPath)
+	if err != nil {
+		s.Log.Error("activity: open", "err", err)
+		http.Error(w, "could not read the database", http.StatusInternalServerError)
+		return
+	}
+	defer st.Close()
+
+	oldest, _, err := st.Days()
+	if err != nil {
+		s.Log.Error("activity: days", "err", err)
+		http.Error(w, "could not read the database", http.StatusInternalServerError)
+		return
+	}
+	buckets, series, err := st.Activity(rng, int64(minutes)*60, s.Location)
+	if err != nil {
+		s.Log.Error("activity", "range", rng, "interval", minutes, "err", err)
+		http.Error(w, "could not read the database", http.StatusInternalServerError)
+		return
+	}
+	series = data.GroupSeries(series, maxActivitySeries)
+
+	legend := make([]LegendEntry, len(series))
+	total := 0
+	for i, ser := range series {
+		legend[i] = LegendEntry{Label: render.SeriesLabel(ser), Color: render.ColorFor(ser, i), Hits: ser.Hits}
+		total += ser.Hits
+	}
+
+	v := activityData{
+		RangeView:       s.viewOf(rng, oldest, custom, ""),
+		IntervalMinutes: minutes,
+		IntervalOptions: activityIntervalOptions,
+		Legend:          legend,
+		Total:           total,
+	}
+	if total > 0 {
+		v.SVG = template.HTML(render.BarChart(buckets, series)) //nolint:gosec // generated, all text escaped
+	}
+	s.exec(w, "activity.html", v)
 }
