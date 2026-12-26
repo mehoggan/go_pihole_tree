@@ -293,6 +293,42 @@ func activityServer(t *testing.T) (*Server, string, int64) {
 	return s, today, midnight
 }
 
+func TestTrimLeadingEmpty(t *testing.T) {
+	buckets := []data.Interval{{}, {}, {Hits: map[string]int{"a": 1}}, {}}
+	got := trimLeadingEmpty(buckets)
+	if len(got) != 2 {
+		t.Fatalf("len = %d, want 2 (trimmed before the first non-empty bucket)", len(got))
+	}
+	if len(got[0].Hits) == 0 {
+		t.Error("first remaining bucket should be the one with traffic")
+	}
+}
+
+func TestTrimLeadingEmpty_AllEmptyReturnsEmpty(t *testing.T) {
+	if got := trimLeadingEmpty(make([]data.Interval, 5)); len(got) != 0 {
+		t.Errorf("len = %d, want 0", len(got))
+	}
+}
+
+func TestTrimLeadingEmpty_NoLeadingEmptyIsUnchanged(t *testing.T) {
+	buckets := []data.Interval{{Hits: map[string]int{"a": 1}}, {}}
+	if got := trimLeadingEmpty(buckets); len(got) != 2 {
+		t.Errorf("len = %d, want 2 (nothing to trim)", len(got))
+	}
+}
+
+func TestServer_Activity_ChartScrollsBackOnlyAsFarAsData(t *testing.T) {
+	s, _, _ := activityServer(t)
+	// activityServer's only traffic is today. At a 1-day bucket width,
+	// "Last 30 days" is 30 buckets but 29 of them (everything before
+	// today) are empty -- the rendered chart should be trimmed down to
+	// just the 1 bucket with data, not sized for all 30.
+	_, body := get(t, s, "/activity?quick=30d&interval=1440")
+	if !strings.Contains(body, `width="280"`) {
+		t.Errorf("want the chart trimmed to its minimum width (1 real bucket), got:\n%s", body)
+	}
+}
+
 func TestServer_Activity_RendersBarChartAndLegend(t *testing.T) {
 	s, _, _ := activityServer(t)
 	code, body := get(t, s, "/activity")

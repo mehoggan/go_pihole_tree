@@ -46,15 +46,36 @@ func TestBarChart_XAxisIncludesDateWhenRangeSpansMultipleDays(t *testing.T) {
 		t.Errorf("want a plain time tick, got:\n%s", svg)
 	}
 
-	multiDay := []data.Interval{
-		{Start: time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}},
-		{Start: time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}},
+	// 10 buckets, one per day: enough to span the tick-spacing stride (see
+	// TestBarChart_TicksAreSpacedByPixelsNotTotalCount) and get a second
+	// labeled tick, not just the first.
+	var multiDay []data.Interval
+	for i := 0; i < 10; i++ {
+		multiDay = append(multiDay, data.Interval{Start: time.Date(2026, 12, 11+i, 8, 0, 0, 0, time.UTC), Hits: map[string]int{"a": 1}})
 	}
 	svg = BarChart(multiDay, series, nil)
-	for _, want := range []string{">Dec 11 8:00 AM<", ">Dec 12 8:00 AM<"} {
+	for _, want := range []string{">Dec 11 8:00 AM<", ">Dec 18 8:00 AM<"} {
 		if !strings.Contains(svg, want) {
 			t.Errorf("multi-day range missing dated tick %q:\n%s", want, svg)
 		}
+	}
+}
+
+func TestBarChart_TicksAreSpacedByPixelsNotTotalCount(t *testing.T) {
+	// The old behavior spaced ~10 ticks across the WHOLE chart, which for
+	// a long range (e.g. 30 days) put them thousands of pixels apart --
+	// far wider than the chart's scrollable viewport, so most scroll
+	// positions showed no tick at all. Ticks must instead repeat often
+	// enough, in pixels, that a reasonably-sized viewport always catches
+	// one regardless of total chart length.
+	series := []data.ActivitySeries{{IP: "a", Hits: 1}}
+	var buckets []data.Interval
+	for i := 0; i < 200; i++ { // far more than the old ~10-label total
+		buckets = append(buckets, data.Interval{Start: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * 15 * time.Minute), Hits: map[string]int{"a": 1}})
+	}
+	svg := BarChart(buckets, series, nil)
+	if n := strings.Count(svg, `text-anchor="middle" fill="#898781"`); n < 20 {
+		t.Errorf("want many more than the old ~10 ticks for a long range, got %d:\n%s", n, svg)
 	}
 }
 

@@ -544,6 +544,20 @@ type activityData struct {
 	Problem         string
 }
 
+// trimLeadingEmpty drops buckets before the first one with any traffic, so
+// the chart's scrollable timeline starts where data actually begins
+// instead of extending back through a stretch of empty bars just because a
+// wide range (e.g. Last 30 days) was picked. Trailing empty buckets (up to
+// "now") are kept -- that's the live edge, not missing history.
+func trimLeadingEmpty(buckets []data.Interval) []data.Interval {
+	for i, b := range buckets {
+		if len(b.Hits) > 0 {
+			return buckets[i:]
+		}
+	}
+	return buckets[len(buckets):]
+}
+
 // activity serves the per-device traffic bar chart: how many queries each
 // device made in bucketed windows of IntervalMinutes across the selected
 // range. Unlike the Domains view, this is built fresh per request (the
@@ -601,7 +615,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		link := func(start time.Time, ip string) string {
 			return activityDetailLink(rng, quick, minutes, start, ip)
 		}
-		v.SVG = template.HTML(render.BarChart(buckets, grouped, link)) //nolint:gosec // generated, all text escaped
+		v.SVG = template.HTML(render.BarChart(trimLeadingEmpty(buckets), grouped, link)) //nolint:gosec // generated, all text escaped
 	}
 	v.Detail = s.activityDetail(st, r.URL.Query(), series, bucketSecs)
 	s.exec(w, "activity.html", v)

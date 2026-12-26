@@ -38,7 +38,14 @@ const (
 	marginBottom = 34.0
 	marginLeft   = 40.0
 	marginRight  = 10.0
-	maxXLabels   = 10 // ticks are thinned to about this many so they don't collide
+	// tickPx is the target pixel gap between x-axis ticks. The chart lives
+	// in a horizontally scrollable container narrower than the full SVG
+	// for any range longer than a day or so (see .barchart's overflow-x),
+	// so spacing ticks by a fixed total count (e.g. "~10 across the whole
+	// chart") can leave long stretches -- the entire visible viewport,
+	// potentially -- with no date/time label at all. A fixed pixel gap
+	// instead guarantees any viewport at least this wide always shows one.
+	tickPx = 160.0
 )
 
 // ColorFor returns series[i]'s bar color: its fixed palette slot, or the
@@ -126,9 +133,9 @@ func BarChart(buckets []data.Interval, series []data.ActivitySeries, link LinkFo
 
 	// Bars: one stack per bucket, baseline at the bottom of the plot area.
 	slotW := barMaxWidth + barGap
-	every := 1
-	if n := len(buckets); n > maxXLabels {
-		every = (n + maxXLabels - 1) / maxXLabels
+	every := int(tickPx/slotW + 0.5)
+	if every < 1 {
+		every = 1
 	}
 	// A range spanning more than one calendar day needs the date on every
 	// tick -- "3:00 PM" repeats once per day and can't tell them apart.
