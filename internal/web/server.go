@@ -486,8 +486,10 @@ func (s *Server) exec(w http.ResponseWriter, name string, v any) {
 }
 
 // LegendEntry is one series in the Activity chart's HTML legend (the page
-// draws it, not the SVG -- see render.BarChart).
+// draws it, not the SVG -- see render.BarChart). IP is "" for the
+// synthetic "Other" entry, which links nowhere.
 type LegendEntry struct {
+	IP    string
 	Label string
 	Color string
 	Hits  int
@@ -545,7 +547,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	legend := make([]LegendEntry, len(series))
 	total := 0
 	for i, ser := range series {
-		legend[i] = LegendEntry{Label: render.SeriesLabel(ser), Color: render.ColorFor(ser, i), Hits: ser.Hits}
+		legend[i] = LegendEntry{IP: ser.IP, Label: render.SeriesLabel(ser), Color: render.ColorFor(ser, i), Hits: ser.Hits}
 		total += ser.Hits
 	}
 

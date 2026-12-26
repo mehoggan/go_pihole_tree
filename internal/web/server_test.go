@@ -180,13 +180,45 @@ func activityServer(t *testing.T) (*Server, string) {
 func TestServer_Activity_RendersBarChartAndLegend(t *testing.T) {
 	s, _ := activityServer(t)
 	code, body := get(t, s, "/activity")
-	for _, want := range []string{"<svg", "laptop (10.0.0.5)", "10.0.0.9", "7 queries " + rangeLabelToday(t, s), "every 15 min", `href="/activity" class="active"`, `href="/">Domains`} {
+	for _, want := range []string{"<svg", "laptop (10.0.0.5)", "10.0.0.9", "7 queries " + rangeLabelToday(t, s), "every 15 min", `href="/activity" class="active"`, `href="/">Domains`, `<a href="/?ip=10.0.0.5"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("activity page (%d) missing %q:\n%s", code, want, body)
 		}
 	}
 	if code != 200 {
 		t.Errorf("code = %d", code)
+	}
+}
+
+func TestServer_Activity_OtherEntryHasNoLink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tree.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	midnight := time.Now().UTC().Truncate(24 * time.Hour).Unix()
+	stmts := []string{
+		`CREATE TABLE client_interval_hits (source TEXT, client_ip TEXT, interval_ts INTEGER, hits INTEGER, PRIMARY KEY (source, client_ip, interval_ts))`,
+		`CREATE TABLE clients (ip TEXT PRIMARY KEY, name TEXT, last_seen TIMESTAMP)`,
+		`CREATE TABLE domain_segments (day TEXT, source TEXT, client_ip TEXT, full_domain TEXT, segment TEXT, depth INTEGER, parent TEXT, path TEXT, hits INTEGER, blocked_hits INTEGER, risky_hits INTEGER, updated_at TIMESTAMP)`,
+	}
+	for i := 0; i < 9; i++ { // one more than maxActivitySeries, so the 9th folds into "Other"
+		stmts = append(stmts, fmt.Sprintf(`INSERT INTO client_interval_hits VALUES ('pi1','10.0.0.%d',%d,%d)`, i, midnight, 9-i))
+	}
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s := &Server{DBPath: path, Location: time.UTC, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	_, body := get(t, s, "/activity")
+	if !strings.Contains(body, `<span class="dot" style="background:#64748b"></span>Other`) {
+		t.Errorf("want an un-linked Other entry:\n%s", body)
+	}
+	if strings.Contains(body, `href="/?ip="`) {
+		t.Error("Other must not render a link (its IP is empty)")
 	}
 }
 
