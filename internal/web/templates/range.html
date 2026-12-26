@@ -3,6 +3,7 @@
 {{with .IP}}<input type="hidden" name="ip" value="{{.}}">{{end}}
 <label>From <input type="date" name="from" value="{{.Range.From}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
 <label>to <input type="date" name="to" value="{{.Range.To}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
+{{if .Custom}}<a class="clear" href="/?{{with .IP}}ip={{.}}{{end}}" title="Clear the date filter (back to today)">Clear</a>{{end}}
 <button type="submit">Show</button>
 <span class="quick">{{range .QuickLinks}}<a href="/?{{with $.IP}}ip={{.}}&amp;{{end}}quick={{.Token}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
 </form>{{end}}

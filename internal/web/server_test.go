@@ -203,6 +203,39 @@ func TestServer_QuickYesterdayDoesNotAutoRefresh(t *testing.T) {
 	}
 }
 
+func TestServer_ClearLink(t *testing.T) {
+	s, _, _, _ := testServer(t)
+
+	// The bare default view has nothing to clear.
+	_, body := get(t, s, "/?ip=10.0.0.5")
+	if strings.Contains(body, `class="clear"`) {
+		t.Errorf("no filter is active; want no Clear link:\n%s", body)
+	}
+
+	// A quick preset or an explicit range both show one, pointing back at
+	// the bare view (ip kept, no date params at all -- defaults to today).
+	for _, url := range []string{"/?ip=10.0.0.5&quick=7d", "/?ip=10.0.0.5&from=2026-01-01&to=2026-01-02"} {
+		_, body := get(t, s, url)
+		if !strings.Contains(body, `<a class="clear" href="/?ip=10.0.0.5"`) {
+			t.Errorf("%s: want a Clear link back to the bare ip-only view:\n%s", url, body)
+		}
+	}
+}
+
+func TestServer_Activity_ClearLinkKeepsIntervalDropsRange(t *testing.T) {
+	s, _, _ := activityServer(t)
+
+	_, body := get(t, s, "/activity")
+	if strings.Contains(body, `class="clear"`) {
+		t.Errorf("no filter is active; want no Clear link:\n%s", body)
+	}
+
+	_, body = get(t, s, "/activity?quick=7d&interval=30")
+	if !strings.Contains(body, `<a class="clear" href="/activity?interval=30"`) {
+		t.Errorf("want a Clear link that keeps interval=30 but drops the date filter:\n%s", body)
+	}
+}
+
 func TestServer_BadQuickIs400(t *testing.T) {
 	s, _, _, _ := testServer(t)
 	if code, _ := get(t, s, "/?quick=nonsense"); code != http.StatusBadRequest {

@@ -30,6 +30,7 @@
 <label>From <input type="date" name="from" value="{{.Range.From}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
 <label>to <input type="date" name="to" value="{{.Range.To}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
 <label>every <select name="interval">{{$cur := .IntervalMinutes}}{{range .IntervalOptions}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}} min</option>{{end}}</select></label>
+{{if .Custom}}<a class="clear" href="/activity?interval={{$cur}}" title="Clear the date filter (back to today)">Clear</a>{{end}}
 <button type="submit">Show</button>
 <span class="quick">{{range .QuickLinks}}<a href="/activity?quick={{.Token}}&amp;interval={{$cur}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
 </form>{{end}}
