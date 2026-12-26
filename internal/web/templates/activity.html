@@ -31,7 +31,7 @@
 <label>to <input type="date" name="to" value="{{.Range.To}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
 <label>every <select name="interval">{{$cur := .IntervalMinutes}}{{range .IntervalOptions}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}} min</option>{{end}}</select></label>
 <button type="submit">Show</button>
-<span class="quick">{{range .Quick}}<a href="/activity?from={{.From}}&amp;to={{.To}}&amp;interval={{$cur}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
+<span class="quick">{{range .QuickLinks}}<a href="/activity?quick={{.Token}}&amp;interval={{$cur}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
 </form>{{end}}
 
 {{define "toplevel"}}<nav class="toplevel"><a href="/"{{if eq . "domains"}} class="active"{{end}}>Domains</a><a href="/activity"{{if eq . "activity"}} class="active"{{end}}>Activity</a></nav>{{end}}

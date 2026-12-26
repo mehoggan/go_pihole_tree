@@ -259,14 +259,57 @@ type errBadRange string
 
 func (e errBadRange) Error() string { return string(e) }
 
-// parseRange reads from/to (YYYY-MM-DD) from q. Missing both means today;
-// one alone means that single day. The days are put in order and the end
-// is capped at today. custom reports whether the range differs from today.
-func (s *Server) parseRange(q url.Values) (r data.Range, custom bool, err error) {
-	today := day(s.today())
+// quickPresets are the named date-range shortcuts offered everywhere a
+// range picker appears, shared by viewOf (building the buttons) and
+// resolveQuick (resolving one on a request): Today, Yesterday, Last 7
+// days, Last 30 days.
+var quickPresets = []struct {
+	Label      string
+	Token      string
+	Days, Back int
+}{
+	{"Today", "today", 1, 0},
+	{"Yesterday", "yesterday", 1, 1},
+	{"Last 7 days", "7d", 7, 0},
+	{"Last 30 days", "30d", 30, 0},
+}
+
+// resolveQuick resolves token against today (e.g. "7d" -> the 7 days
+// ending today), and reports whether token is a known preset.
+func resolveQuick(token string, today time.Time) (from, to string, ok bool) {
+	for _, p := range quickPresets {
+		if p.Token == token {
+			to = day(today.AddDate(0, 0, -p.Back))
+			from = day(today.AddDate(0, 0, -p.Back-p.Days+1))
+			return from, to, true
+		}
+	}
+	return "", "", false
+}
+
+// parseRange reads the selected range from q: "quick" (a quickPresets
+// token, e.g. "7d") is resolved fresh against today on every call, so a
+// bookmarked or auto-reloaded link to "Last 7 days" always means the 7
+// days ending today -- not the 7 days ending whenever it was first
+// clicked. Otherwise, explicit from/to (YYYY-MM-DD) are used verbatim:
+// that's a deliberate fixed range, not a rolling one. Missing both means
+// today; one alone means that single day. Explicit days are put in order
+// and the end is capped at today. custom reports whether the range
+// differs from plain today; quick echoes back a valid "quick" token (for
+// links that need to keep it), or "" for an explicit/default range.
+func (s *Server) parseRange(q url.Values) (r data.Range, custom bool, quick string, err error) {
+	t := s.today()
+	today := day(t)
+	if tok := q.Get("quick"); tok != "" {
+		from, to, ok := resolveQuick(tok, t)
+		if !ok {
+			return r, false, "", errBadRange(fmt.Sprintf("bad quick %q", tok))
+		}
+		return data.Range{From: from, To: to}, true, tok, nil
+	}
 	from, to := q.Get("from"), q.Get("to")
 	if from == "" && to == "" {
-		return data.Range{From: today, To: today}, false, nil
+		return data.Range{From: today, To: today}, false, "", nil
 	}
 	if from == "" {
 		from = to
@@ -276,7 +319,7 @@ func (s *Server) parseRange(q url.Values) (r data.Range, custom bool, err error)
 	}
 	for _, v := range []string{from, to} {
 		if _, err := time.Parse(dayLayout, v); err != nil {
-			return r, false, errBadRange(fmt.Sprintf("bad date %q: want YYYY-MM-DD", v))
+			return r, false, "", errBadRange(fmt.Sprintf("bad date %q: want YYYY-MM-DD", v))
 		}
 	}
 	if from > to {
@@ -289,7 +332,7 @@ func (s *Server) parseRange(q url.Values) (r data.Range, custom bool, err error)
 		from = to
 	}
 	r = data.Range{From: from, To: to}
-	return r, r != (data.Range{From: today, To: today}), nil
+	return r, r != (data.Range{From: today, To: today}), "", nil
 }
 
 // activityIntervalOptions are the bucket widths (minutes) offered in the
@@ -337,8 +380,7 @@ func (s *Server) Handler() http.Handler {
 // Quick is a preset range link in the date picker.
 type Quick struct {
 	Label  string
-	From   string
-	To     string
+	Token  string // quickPresets token this button sets, e.g. "7d"
 	Active bool
 }
 
@@ -346,29 +388,24 @@ type Quick struct {
 type RangeView struct {
 	IP          string // selected client, kept when the range changes
 	Range       data.Range
-	Custom      bool   // range is not plain today: links must carry from/to
+	Custom      bool   // range is not plain today: links must carry from/to (or Quick)
+	Quick       string // active quickPresets token, "" for an explicit/default range -- see parseRange
 	Label       string // "today", "yesterday", "on Mon Dec 8", "Dec 5 – Dec 11"
 	Today       string // max for the date inputs
 	Oldest      string // min for the date inputs
-	Quick       []Quick
+	QuickLinks  []Quick
 	RefreshSecs int // 0 when the range ends before today (nothing will change)
 }
 
-func (s *Server) viewOf(r data.Range, oldest string, custom bool, ip string) RangeView {
+func (s *Server) viewOf(r data.Range, oldest string, custom bool, quick string, ip string) RangeView {
 	t := s.today()
 	today := day(t)
-	v := RangeView{IP: ip, Range: r, Custom: custom, Today: today, Oldest: oldest, Label: rangeLabel(r, t)}
+	v := RangeView{IP: ip, Range: r, Custom: custom, Quick: quick, Today: today, Oldest: oldest, Label: rangeLabel(r, t)}
 	if v.Oldest == "" || v.Oldest > r.From {
 		v.Oldest = min(r.From, today)
 	}
-	for _, q := range []struct {
-		label string
-		days  int
-		back  int
-	}{{"Today", 1, 0}, {"Yesterday", 1, 1}, {"Last 7 days", 7, 0}, {"Last 30 days", 30, 0}} {
-		to := day(t.AddDate(0, 0, -q.back))
-		from := day(t.AddDate(0, 0, -q.back-q.days+1))
-		v.Quick = append(v.Quick, Quick{Label: q.label, From: from, To: to, Active: r.From == from && r.To == to})
+	for _, p := range quickPresets {
+		v.QuickLinks = append(v.QuickLinks, Quick{Label: p.Label, Token: p.Token, Active: quick == p.Token})
 	}
 	if r.To == today {
 		v.RefreshSecs = int(s.RefreshEvery.Seconds())
@@ -409,7 +446,7 @@ type pageData struct {
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	rng, custom, err := s.parseRange(r.URL.Query())
+	rng, custom, quick, err := s.parseRange(r.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -441,11 +478,11 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if active != nil {
 		ip = active.Client.IP
 	}
-	s.exec(w, "page.html", pageData{Snap: snap, Active: active, RangeView: s.viewOf(snap.Range, snap.Oldest, custom, ip)})
+	s.exec(w, "page.html", pageData{Snap: snap, Active: active, RangeView: s.viewOf(snap.Range, snap.Oldest, custom, quick, ip)})
 }
 
 func (s *Server) pane(w http.ResponseWriter, r *http.Request) {
-	rng, custom, err := s.parseRange(r.URL.Query())
+	rng, custom, quick, err := s.parseRange(r.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -471,7 +508,7 @@ func (s *Server) pane(w http.ResponseWriter, r *http.Request) {
 				Tab  *Tab
 				Pane *Pane
 				RangeView
-			}{tab, &tab.Panes[i], s.viewOf(snap.Range, snap.Oldest, custom, tab.Client.IP)})
+			}{tab, &tab.Panes[i], s.viewOf(snap.Range, snap.Oldest, custom, quick, tab.Client.IP)})
 			return
 		}
 	}
@@ -512,7 +549,7 @@ type activityData struct {
 // range. Unlike the Domains view, this is built fresh per request (the
 // underlying query is cheap) rather than cached in a Snapshot.
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
-	rng, custom, err := s.parseRange(r.URL.Query())
+	rng, custom, quick, err := s.parseRange(r.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -554,7 +591,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	v := activityData{
-		RangeView:       s.viewOf(rng, oldest, custom, ""),
+		RangeView:       s.viewOf(rng, oldest, custom, quick, ""),
 		IntervalMinutes: minutes,
 		IntervalOptions: activityIntervalOptions,
 		Legend:          legend,
@@ -562,7 +599,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	if total > 0 {
 		link := func(start time.Time, ip string) string {
-			return activityDetailLink(rng, minutes, start, ip)
+			return activityDetailLink(rng, quick, minutes, start, ip)
 		}
 		v.SVG = template.HTML(render.BarChart(buckets, grouped, link)) //nolint:gosec // generated, all text escaped
 	}
@@ -576,13 +613,22 @@ const otherSentinel = "other"
 
 // activityDetailLink is the href a bar segment's click opens: the current
 // range and interval, plus which bucket and client to list. #detail
-// scrolls the list into view without any JS.
-func activityDetailLink(rng data.Range, minutes int, start time.Time, ip string) string {
+// scrolls the list into view without any JS. quick, if non-empty, is the
+// active quickPresets token (see parseRange) -- carried through instead of
+// rng's literal dates, so a reload after clicking into a detail still
+// rolls forward with "now" rather than freezing on today's dates.
+func activityDetailLink(rng data.Range, quick string, minutes int, start time.Time, ip string) string {
 	if ip == "" {
 		ip = otherSentinel
 	}
-	v := url.Values{"from": {rng.From}, "to": {rng.To}, "interval": {strconv.Itoa(minutes)},
+	v := url.Values{"interval": {strconv.Itoa(minutes)},
 		"detail_ts": {strconv.FormatInt(start.Unix(), 10)}, "detail_ip": {ip}}
+	if quick != "" {
+		v.Set("quick", quick)
+	} else {
+		v.Set("from", rng.From)
+		v.Set("to", rng.To)
+	}
 	return "/activity?" + v.Encode() + "#detail"
 }
 

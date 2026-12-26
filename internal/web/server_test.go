@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -131,6 +132,84 @@ func TestServer_DateRanges(t *testing.T) {
 	}
 }
 
+// TestParseRange_QuickResolvesFreshEveryCall is the regression test for the
+// bug a quick link used to have: Yesterday/Last 7 days/Last 30 days baked
+// literal dates into the URL at click-time, so an auto-reloaded (or just
+// revisited) page stayed frozen on that original window forever instead of
+// rolling forward with "now". A quick token must resolve against the
+// server's current clock on every single call.
+func TestParseRange_QuickResolvesFreshEveryCall(t *testing.T) {
+	s := &Server{Location: time.UTC}
+	wantTo := day(s.today())
+	wantFrom := day(s.today().AddDate(0, 0, -6))
+
+	r, custom, quick, err := s.parseRange(url.Values{"quick": {"7d"}})
+	if err != nil {
+		t.Fatalf("parseRange: %v", err)
+	}
+	if r.From != wantFrom || r.To != wantTo || !custom || quick != "7d" {
+		t.Errorf("parseRange(quick=7d) = %+v custom=%v quick=%q, want {%s %s} true \"7d\"", r, custom, quick, wantFrom, wantTo)
+	}
+}
+
+func TestParseRange_QuickWinsOverStaleFromTo(t *testing.T) {
+	// If an old link somehow carries both quick= and leftover from/to (or a
+	// caller passes both), the rolling resolution must not be defeated by
+	// the literal dates.
+	s := &Server{Location: time.UTC}
+	want := day(s.today().AddDate(0, 0, -1))
+	r, _, _, err := s.parseRange(url.Values{"quick": {"yesterday"}, "from": {"2000-01-01"}, "to": {"2000-01-02"}})
+	if err != nil {
+		t.Fatalf("parseRange: %v", err)
+	}
+	if r.From != want || r.To != want {
+		t.Errorf("parseRange = %+v, want {%s %s}", r, want, want)
+	}
+}
+
+func TestParseRange_BadQuickToken(t *testing.T) {
+	s := &Server{Location: time.UTC}
+	if _, _, _, err := s.parseRange(url.Values{"quick": {"nonsense"}}); err == nil {
+		t.Error("want an error for an unknown quick token")
+	}
+}
+
+func TestServer_QuickRangeRollsForwardAndLinksPreserveIt(t *testing.T) {
+	s, today, _, _ := testServer(t)
+	week := time.Now().UTC().AddDate(0, 0, -6).Format("2006-01-02")
+
+	code, body := get(t, s, "/?quick=7d")
+	if code != 200 {
+		t.Fatalf("code = %d", code)
+	}
+	for _, want := range []string{
+		`name="from" value="` + week + `"`,
+		`name="to" value="` + today + `"`,
+		`quick=7d" class="on"`,
+		"&amp;quick=7d", // tab/pane links must carry the token, not frozen dates
+		`content="1800"`, // still auto-refreshes: a rolling range ending today
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("quick=7d page missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestServer_QuickYesterdayDoesNotAutoRefresh(t *testing.T) {
+	s, _, _, _ := testServer(t)
+	_, body := get(t, s, "/?quick=yesterday")
+	if strings.Contains(body, `http-equiv="refresh"`) {
+		t.Error("yesterday is a frozen past day; it should not auto-refresh")
+	}
+}
+
+func TestServer_BadQuickIs400(t *testing.T) {
+	s, _, _, _ := testServer(t)
+	if code, _ := get(t, s, "/?quick=nonsense"); code != http.StatusBadRequest {
+		t.Errorf("bad quick = %d, want 400", code)
+	}
+}
+
 func TestRangeLabel(t *testing.T) {
 	today := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	for r, want := range map[data.Range]string{
@@ -241,6 +320,33 @@ func TestServer_Activity_DifferentIntervalWidths(t *testing.T) {
 	_, body := get(t, s, "/activity?interval=30&from="+today+"&to="+today)
 	if !strings.Contains(body, "every 30 min") || !strings.Contains(body, "<svg") {
 		t.Errorf("30-minute interval not reflected:\n%s", body)
+	}
+}
+
+func TestServer_Activity_QuickRangeRollsForward(t *testing.T) {
+	s, today, _ := activityServer(t)
+	week := time.Now().UTC().AddDate(0, 0, -6).Format("2006-01-02")
+
+	_, body := get(t, s, "/activity?quick=7d&interval=30")
+	for _, want := range []string{
+		`name="from" value="` + week + `"`,
+		`name="to" value="` + today + `"`,
+		`quick=7d&amp;interval=30" class="on"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("activity quick=7d missing %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestServer_Activity_DetailLinkCarriesQuickInsteadOfFrozenDates(t *testing.T) {
+	s, _, midnight := activityServer(t)
+	_, body := get(t, s, "/activity?quick=today")
+	if !strings.Contains(body, "quick=today") {
+		t.Fatalf("expected a segment link carrying quick=today:\n%s", body)
+	}
+	if strings.Contains(body, fmt.Sprintf("detail_ts=%d", midnight)) && strings.Contains(body, "&amp;from=") {
+		t.Error("a segment link under a quick range should carry quick=, not frozen from/to")
 	}
 }
 
