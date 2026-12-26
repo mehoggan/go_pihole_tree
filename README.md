@@ -80,12 +80,13 @@ first, then the busiest), with the rest folded into dashed "+N more" nodes.
 ## Resource use
 
 Today's graphs are rendered to SVG on a schedule (`REFRESH_CRON`, default
-`:07` and `:37`, offset from the collector's `*/15` polls) and cached; page
-views just serve the cached HTML. Any other range is rendered the first time
-a device is opened in it and cached until the next refresh (30 days for the
-busiest device takes about 0.2 s). A page whose range includes today reloads
-itself every 30 minutes, but waits while you are zooming or panning so it
-doesn't reset your view; a past range never reloads.
+every 15 minutes at `:07`/`:22`/`:37`/`:52`, offset from the collector's
+`*/15` polls) and cached; page views just serve the cached HTML. Any other
+range is rendered the first time a device is opened in it and cached until
+the next refresh (30 days for the busiest device takes about 0.2 s). A page
+whose range includes today reloads itself every 15 minutes, but waits while
+you are zooming or panning so it doesn't reset your view; a past range never
+reloads.
 
 ## Build and run
 
@@ -102,7 +103,7 @@ Configuration (environment, see `deploy/pihole-graph.env.example`):
 |---|---|
 | `LISTEN_ADDR` | `:3000` |
 | `DB_PATH` | `/var/lib/pihole-tree/tree.db` |
-| `REFRESH_CRON` | `7,37 * * * *` |
+| `REFRESH_CRON` | `7,22,37,52 * * * *` |
 | `TZ_NAME` | `America/New_York` |
 | `MAX_NODES` | `120` |
 

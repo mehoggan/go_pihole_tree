@@ -4,14 +4,15 @@
 //
 // It reads the SQLite database written by the grafana_pihole_tree collector
 // (read-only) and never talks to the Pi-holes itself. Graphs are rebuilt on
-// REFRESH_CRON, which by default runs at :07 and :37 so it never coincides
-// with the collector's */15 polls.
+// REFRESH_CRON, which by default runs at :07, :22, :37 and :52 -- every 15
+// minutes, offset from the collector's own */15 polls so a rebuild never
+// races an ingest.
 //
 // Environment:
 //
 //	LISTEN_ADDR      default ":3000"
 //	DB_PATH          default "/var/lib/pihole-tree/tree.db"
-//	REFRESH_CRON     default "7,37 * * * *"
+//	REFRESH_CRON     default "7,22,37,52 * * * *"
 //	TZ_NAME          default "America/New_York"
 //	MAX_NODES        nodes per pane before pruning into "+N more", default 120
 package main
@@ -50,12 +51,12 @@ func main() {
 		log.Error("bad MAX_NODES", "value", os.Getenv("MAX_NODES"))
 		os.Exit(1)
 	}
-	refreshCron := env("REFRESH_CRON", "7,37 * * * *")
+	refreshCron := env("REFRESH_CRON", "7,22,37,52 * * * *")
 
 	srv := &web.Server{
 		DBPath:       env("DB_PATH", "/var/lib/pihole-tree/tree.db"),
 		MaxNodes:     maxNodes,
-		RefreshEvery: 30 * time.Minute,
+		RefreshEvery: 15 * time.Minute,
 		Location:     loc,
 		Log:          log,
 	}
