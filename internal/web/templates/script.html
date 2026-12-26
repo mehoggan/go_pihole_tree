@@ -142,6 +142,11 @@
 
   document.querySelectorAll(".canvas").forEach(setup);
 
+  // Activity chart: start scrolled all the way right, so the most recent
+  // (live) bucket is what's on screen on every load -- including the
+  // reloads above, since those are a plain location.reload().
+  document.querySelectorAll(".barchart").forEach(function (el) { el.scrollLeft = el.scrollWidth; });
+
   // Date picker: keep from <= to, so picking either end can't make an
   // empty range.
   var form = document.querySelector("form.range");

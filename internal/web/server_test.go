@@ -184,7 +184,8 @@ func activityServer(t *testing.T) (*Server, string, int64) {
 func TestServer_Activity_RendersBarChartAndLegend(t *testing.T) {
 	s, _, _ := activityServer(t)
 	code, body := get(t, s, "/activity")
-	for _, want := range []string{"<svg", "laptop (10.0.0.5)", "10.0.0.9", "7 queries " + rangeLabelToday(t, s), "every 15 min", `href="/activity" class="active"`, `href="/">Domains`, `<a href="/?ip=10.0.0.5"`} {
+	for _, want := range []string{"<svg", "laptop (10.0.0.5)", "10.0.0.9", "7 queries " + rangeLabelToday(t, s), "every 15 min", `href="/activity" class="active"`, `href="/">Domains`, `<a href="/?ip=10.0.0.5"`,
+		`querySelectorAll(".barchart").forEach(function (el) { el.scrollLeft = el.scrollWidth; })`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("activity page (%d) missing %q:\n%s", code, want, body)
 		}
