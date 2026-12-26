@@ -15,6 +15,15 @@
 <div class="legend">{{range .Legend}}<span>{{if .IP}}<a href="/?ip={{.IP}}" title="Open {{.IP}} on the Domains tab"><span class="dot" style="background:{{.Color}}"></span>{{.Label}}</a>{{else}}<span class="dot" style="background:{{.Color}}"></span>{{.Label}}{{end}} <span class="n">{{.Hits}}</span></span>{{end}}</div>
 <div class="barchart">{{.SVG}}</div>
 {{else}}<div class="nodata"><p>No traffic in this range.</p></div>{{end}}
+{{with .Detail}}
+<section id="detail" class="detail">
+<h2>{{.Label}} <small>{{.Start.Format "Mon Jan 2 3:04 PM"}} – {{.End.Format "3:04 PM"}}</small></h2>
+{{if .Rows}}<div class="detail-list"><table>
+{{range .Rows}}<tr><td{{if .Blocked}} class="blocked"{{end}}>{{.Domain}}</td><td class="num">{{.Hits}}</td><td class="num muted">{{if .Blocked}}{{.Blocked}} blocked{{end}}</td></tr>{{end}}
+</table></div>
+{{else}}<p class="muted">No domain detail recorded for this window.</p>{{end}}
+</section>
+{{end}}
 </main>{{template "script" .}}</body></html>
 
 {{define "activityrange"}}<form class="range" method="get" action="/activity">

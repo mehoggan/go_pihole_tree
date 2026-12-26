@@ -149,7 +149,7 @@ func TestRangeLabel(t *testing.T) {
 // activityServer seeds a database with client_interval_hits for today
 // (two clients, 15 minutes apart) and one client over maxActivitySeries,
 // so both the ordinary chart and the "Other" folding path are exercised.
-func activityServer(t *testing.T) (*Server, string) {
+func activityServer(t *testing.T) (*Server, string, int64) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "tree.db")
 	db, err := sql.Open("sqlite3", path)
@@ -161,11 +161,15 @@ func activityServer(t *testing.T) (*Server, string) {
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Unix()
 	for _, q := range []string{
 		`CREATE TABLE client_interval_hits (source TEXT, client_ip TEXT, interval_ts INTEGER, hits INTEGER, PRIMARY KEY (source, client_ip, interval_ts))`,
+		`CREATE TABLE client_interval_queries (source TEXT, client_ip TEXT, interval_ts INTEGER, domain TEXT, hits INTEGER, blocked_hits INTEGER, PRIMARY KEY (source, client_ip, interval_ts, domain))`,
 		`CREATE TABLE clients (ip TEXT PRIMARY KEY, name TEXT, last_seen TIMESTAMP)`,
 		`CREATE TABLE domain_segments (day TEXT, source TEXT, client_ip TEXT, full_domain TEXT, segment TEXT, depth INTEGER, parent TEXT, path TEXT, hits INTEGER, blocked_hits INTEGER, risky_hits INTEGER, updated_at TIMESTAMP)`,
 		fmt.Sprintf(`INSERT INTO client_interval_hits VALUES ('pi1','10.0.0.5',%d,5)`, midnight),
 		fmt.Sprintf(`INSERT INTO client_interval_hits VALUES ('pi1','10.0.0.9',%d,2)`, midnight+900),
 		`INSERT INTO clients (ip, name) VALUES ('10.0.0.5','laptop')`,
+		fmt.Sprintf(`INSERT INTO client_interval_queries VALUES ('pi1','10.0.0.5',%d,'example.com',4,0)`, midnight),
+		fmt.Sprintf(`INSERT INTO client_interval_queries VALUES ('pi1','10.0.0.5',%d,'ads.example.com',1,1)`, midnight),
+		fmt.Sprintf(`INSERT INTO client_interval_queries VALUES ('pi1','10.0.0.9',%d,'other.com',2,0)`, midnight+900),
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -174,11 +178,11 @@ func activityServer(t *testing.T) (*Server, string) {
 	db.Close()
 	s := &Server{DBPath: path, MaxNodes: 50, RefreshEvery: 30 * time.Minute, Location: time.UTC,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	return s, today
+	return s, today, midnight
 }
 
 func TestServer_Activity_RendersBarChartAndLegend(t *testing.T) {
-	s, _ := activityServer(t)
+	s, _, _ := activityServer(t)
 	code, body := get(t, s, "/activity")
 	for _, want := range []string{"<svg", "laptop (10.0.0.5)", "10.0.0.9", "7 queries " + rangeLabelToday(t, s), "every 15 min", `href="/activity" class="active"`, `href="/">Domains`, `<a href="/?ip=10.0.0.5"`} {
 		if !strings.Contains(body, want) {
@@ -230,7 +234,7 @@ func rangeLabelToday(t *testing.T, s *Server) string {
 }
 
 func TestServer_Activity_DifferentIntervalWidths(t *testing.T) {
-	s, today := activityServer(t)
+	s, today, _ := activityServer(t)
 	// At 30-minute width the two clients' 15-minute-apart hits land in the
 	// same bucket; the SVG should draw both as one stack.
 	_, body := get(t, s, "/activity?interval=30&from="+today+"&to="+today)
@@ -240,17 +244,93 @@ func TestServer_Activity_DifferentIntervalWidths(t *testing.T) {
 }
 
 func TestServer_Activity_BadInterval(t *testing.T) {
-	s, _ := activityServer(t)
+	s, _, _ := activityServer(t)
 	if code, _ := get(t, s, "/activity?interval=20"); code != http.StatusBadRequest {
 		t.Errorf("interval=20 (not a multiple of 15) code = %d, want 400", code)
 	}
 }
 
 func TestServer_Activity_NoTraffic(t *testing.T) {
-	s, _ := activityServer(t)
+	s, _, _ := activityServer(t)
 	_, body := get(t, s, "/activity?from=2020-01-01&to=2020-01-01")
 	if !strings.Contains(body, "No traffic in this range") || strings.Contains(body, "<svg") {
 		t.Errorf("empty range should show the no-data message and no chart:\n%s", body)
+	}
+}
+
+func TestServer_Activity_DetailListsDomainsBlockedInRedAndBold(t *testing.T) {
+	s, _, midnight := activityServer(t)
+	_, body := get(t, s, fmt.Sprintf("/activity?detail_ts=%d&detail_ip=10.0.0.5", midnight))
+	for _, want := range []string{
+		`id="detail"`, "laptop (10.0.0.5)",
+		`<td class="blocked">ads.example.com</td>`, `<td class="num">1</td><td class="num muted">1 blocked</td>`,
+		`<td>example.com</td>`, `<td class="num">4</td><td class="num muted"></td>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("detail section missing %q:\n%s", want, body)
+		}
+	}
+	if !strings.Contains(body, `class="detail-list"`) {
+		t.Error("detail rows should sit in the scrollable .detail-list container")
+	}
+}
+
+func TestServer_Activity_DetailOtherUnionsFoldedClients(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tree.db")
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	midnight := time.Now().UTC().Truncate(24 * time.Hour).Unix()
+	stmts := []string{
+		`CREATE TABLE client_interval_hits (source TEXT, client_ip TEXT, interval_ts INTEGER, hits INTEGER, PRIMARY KEY (source, client_ip, interval_ts))`,
+		`CREATE TABLE client_interval_queries (source TEXT, client_ip TEXT, interval_ts INTEGER, domain TEXT, hits INTEGER, blocked_hits INTEGER, PRIMARY KEY (source, client_ip, interval_ts, domain))`,
+		`CREATE TABLE clients (ip TEXT PRIMARY KEY, name TEXT, last_seen TIMESTAMP)`,
+		`CREATE TABLE domain_segments (day TEXT, source TEXT, client_ip TEXT, full_domain TEXT, segment TEXT, depth INTEGER, parent TEXT, path TEXT, hits INTEGER, blocked_hits INTEGER, risky_hits INTEGER, updated_at TIMESTAMP)`,
+	}
+	for i := 0; i < 9; i++ { // one more than maxActivitySeries: the 9th (least busy) folds into "Other"
+		stmts = append(stmts, fmt.Sprintf(`INSERT INTO client_interval_hits VALUES ('pi1','10.0.0.%d',%d,%d)`, i, midnight, 9-i))
+	}
+	// The two least-busy clients (7 and 8) are the ones GroupSeries folds
+	// into "Other" for a field of 9 with maxActivitySeries=8.
+	stmts = append(stmts,
+		fmt.Sprintf(`INSERT INTO client_interval_queries VALUES ('pi1','10.0.0.7',%d,'shared.com',2,0)`, midnight),
+		fmt.Sprintf(`INSERT INTO client_interval_queries VALUES ('pi1','10.0.0.8',%d,'shared.com',3,0)`, midnight),
+		fmt.Sprintf(`INSERT INTO client_interval_queries VALUES ('pi1','10.0.0.0',%d,'not-other.com',99,0)`, midnight), // busiest, kept: must not leak in
+	)
+	for _, q := range stmts {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s := &Server{DBPath: path, Location: time.UTC, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	_, body := get(t, s, fmt.Sprintf("/activity?detail_ts=%d&detail_ip=other", midnight))
+	if !strings.Contains(body, "<h2>Other ") || !strings.Contains(body, "<td>shared.com</td><td class=\"num\">5</td>") {
+		t.Errorf("Other detail should union 10.0.0.7 and 10.0.0.8's 2+3 hits on shared.com:\n%s", body)
+	}
+	if strings.Contains(body, "not-other.com") {
+		t.Error("a kept (non-folded) client's domain must not appear in Other's detail")
+	}
+}
+
+func TestServer_Activity_DetailMissingParamsShowsNoSection(t *testing.T) {
+	s, _, _ := activityServer(t)
+	_, body := get(t, s, "/activity")
+	if strings.Contains(body, `id="detail"`) {
+		t.Error("no detail_ts/detail_ip means no detail section")
+	}
+}
+
+func TestServer_Activity_DetailWithNoRecordedQueriesSaysSo(t *testing.T) {
+	s, _, midnight := activityServer(t)
+	// 10.0.0.5 has query detail at midnight, but none at midnight+900 (its
+	// only hits are in the first bucket) -- the pre-upgrade-data case,
+	// where a hits row exists with no matching query-detail rows.
+	_, body := get(t, s, fmt.Sprintf("/activity?detail_ts=%d&detail_ip=10.0.0.5", midnight+900))
+	if !strings.Contains(body, "No domain detail recorded for this window") {
+		t.Errorf("want the no-detail-recorded message:\n%s", body)
 	}
 }
 
