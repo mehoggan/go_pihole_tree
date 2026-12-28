@@ -79,6 +79,39 @@ func TestActivity_BucketsAcrossTheWholeDay(t *testing.T) {
 	}
 }
 
+// Windows start at local midnight, which in New York isn't a multiple of
+// 45, 90 or 120 minutes since the Unix epoch: every hit must still land in
+// a returned bucket.
+func TestActivity_BucketsAlignToLocalMidnight(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range []string{"2026-12-26", "2026-07-01"} { // EST, EDT
+		midnight, err := time.ParseInLocation("2006-01-02", day, ny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows [][4]any
+		for i := int64(0); i < 96; i++ {
+			rows = append(rows, [4]any{"pi1", "10.0.0.5", midnight.Unix() + i*900, 1})
+		}
+		s := seedActivity(t, rows)
+		for _, minutes := range []int{15, 30, 45, 60, 90, 120} {
+			buckets, _, err := s.Activity(Range{From: day, To: day}, int64(minutes)*60, ny)
+			if err != nil {
+				t.Fatalf("Activity: %v", err)
+			}
+			for i, b := range buckets {
+				if got, want := b.Hits["10.0.0.5"], minutes/15; got != want {
+					t.Errorf("%s at %d min: bucket %d (%s) = %d hits, want %d", day, minutes, i, b.Label(), got, want)
+					break
+				}
+			}
+		}
+	}
+}
+
 func TestActivity_EmptyBucketsHaveNilHits(t *testing.T) {
 	const day = 1788566400 // 2026-09-05 00:00 UTC
 	s := seedActivity(t, [][4]any{{"pi1", "10.0.0.5", day, 1}})

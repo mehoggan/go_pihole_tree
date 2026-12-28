@@ -369,7 +369,9 @@ func (s *Store) Activity(r Range, bucketSecs int64, loc *time.Location) ([]Inter
 		if err := rows.Scan(&ip, &name, &ts, &hits); err != nil {
 			return nil, nil, err
 		}
-		b := ts - ts%bucketSecs
+		// Align to the range's local midnight, as the windows below are: not
+		// every width divides the zone's UTC offset (45 min doesn't, in EST).
+		b := ts - (ts-from.Unix())%bucketSecs
 		if byBucket[b] == nil {
 			byBucket[b] = map[string]int{}
 		}
