@@ -186,7 +186,7 @@ func TestServer_QuickRangeRollsForwardAndLinksPreserveIt(t *testing.T) {
 		`name="from" value="` + week + `"`,
 		`name="to" value="` + today + `"`,
 		`quick=7d" class="on"`,
-		"&amp;quick=7d", // tab/pane links must carry the token, not frozen dates
+		"&amp;quick=7d",  // tab/pane links must carry the token, not frozen dates
 		`content="1800"`, // still auto-refreshes: a rolling range ending today
 	} {
 		if !strings.Contains(body, want) {
@@ -488,6 +488,60 @@ func TestServer_Activity_DetailOtherUnionsFoldedClients(t *testing.T) {
 	}
 	if strings.Contains(body, "not-other.com") {
 		t.Error("a kept (non-folded) client's domain must not appear in Other's detail")
+	}
+}
+
+func TestServer_Activity_DevicePicker(t *testing.T) {
+	s, _, midnight := activityServer(t)
+
+	_, body := get(t, s, "/activity")
+	for _, want := range []string{`<option value="">All devices</option>`,
+		`<option value="10.0.0.5">laptop (10.0.0.5) (5)</option>`, `<option value="10.0.0.9">10.0.0.9 (2)</option>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("all devices: missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<div class=\"barchart\" data-latest") {
+		t.Error("all devices: the chart should open at the live edge")
+	}
+
+	_, body = get(t, s, "/activity?ip=10.0.0.9&quick=7d&interval=30")
+	for _, want := range []string{
+		`<option value="10.0.0.9" selected>`, `<option value="10.0.0.5">`, // others stay pickable
+		"2 queries ", "from 10.0.0.9, bucketed", `<div class="barchart" data-latest`,
+		`href="/activity?ip=10.0.0.9&amp;interval=30"`,                                     // Clear
+		`href="/activity?ip=10.0.0.9&amp;quick=today&amp;interval=30"`,                     // quick links
+		fmt.Sprintf("detail_ts=%d&amp;interval=30&amp;ip=10.0.0.9&amp;quick=7d", midnight), // bars
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("one device: missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "detail_ip=10.0.0.5") {
+		t.Error("one device: another device's bars are drawn")
+	}
+}
+
+func TestServer_Activity_DevicePickerNoTraffic(t *testing.T) {
+	s, _, _ := activityServer(t)
+	_, body := get(t, s, "/activity?ip=10.0.0.77")
+	if !strings.Contains(body, "No traffic from 10.0.0.77 in this range") || !strings.Contains(body, `<option value="10.0.0.77" selected>`) || strings.Contains(body, "<svg") {
+		t.Errorf("want a no-traffic message that keeps the selection:\n%s", body)
+	}
+	_, body = get(t, s, "/activity?ip="+url.QueryEscape(`"><script>alert(1)</script>`))
+	if strings.Contains(body, "<script>alert") {
+		t.Error("ip is not escaped")
+	}
+}
+
+func TestOnlyDevice_TrimsToThatDevicesFirstTraffic(t *testing.T) {
+	buckets := []data.Interval{{Hits: map[string]int{"a": 9}}, {Hits: map[string]int{"a": 1, "b": 2}}, {}}
+	got, series := onlyDevice(buckets, []data.ActivitySeries{{IP: "a", Hits: 10}, {IP: "b", Hits: 2}}, "b")
+	if len(series) != 1 || series[0].IP != "b" {
+		t.Errorf("series = %+v, want just b", series)
+	}
+	if got = trimLeadingEmpty(got); len(got) != 2 || len(got[0].Hits) != 1 || got[0].Hits["b"] != 2 {
+		t.Errorf("buckets = %+v, want to start at b's first traffic, without a's hits", got)
 	}
 }
 

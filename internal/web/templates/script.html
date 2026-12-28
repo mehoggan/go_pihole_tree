@@ -146,6 +146,14 @@
   // (live) bucket is what's on screen on every load -- including the
   // reloads above, since those are a plain location.reload().
   document.querySelectorAll(".barchart").forEach(function (el) { el.scrollLeft = el.scrollWidth; });
+  // With one device picked, that can be a long blank stretch: back up to
+  // its latest bar if it's off screen to the left.
+  document.querySelectorAll(".barchart[data-latest]").forEach(function (el) {
+    var bars = el.querySelectorAll("svg a");
+    if (!bars.length) return;
+    var bar = bars[bars.length - 1].getBoundingClientRect(), box = el.getBoundingClientRect();
+    if (bar.left < box.left) el.scrollLeft += bar.right - box.right + 40;
+  });
 
   // Date picker: keep from <= to, so picking either end can't make an
   // empty range.

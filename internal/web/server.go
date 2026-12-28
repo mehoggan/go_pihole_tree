@@ -537,11 +537,56 @@ type activityData struct {
 	RangeView
 	IntervalMinutes int
 	IntervalOptions []int
+	Devices         []DeviceOption
+	Device          string // label of the picked device (see RangeView.IP), "" for all
 	Legend          []LegendEntry
 	Total           int
 	SVG             template.HTML
 	Detail          *ActivityDetail
 	Problem         string
+}
+
+// DeviceOption is one entry in the Activity view's device picker.
+type DeviceOption struct {
+	IP    string
+	Label string
+	Hits  int
+}
+
+// deviceOptions lists every device in series (busiest first, ungrouped, so
+// devices the chart folds into "Other" can be picked too). A picked device
+// with no traffic in the range is still listed, so the picker keeps showing
+// the selection.
+func deviceOptions(series []data.ActivitySeries, picked string) []DeviceOption {
+	out := make([]DeviceOption, 0, len(series)+1)
+	found := picked == ""
+	for _, ser := range series {
+		out = append(out, DeviceOption{IP: ser.IP, Label: render.SeriesLabel(ser), Hits: ser.Hits})
+		found = found || ser.IP == picked
+	}
+	if !found {
+		out = append(out, DeviceOption{IP: picked, Label: picked})
+	}
+	return out
+}
+
+// onlyDevice narrows Activity's results to one client. Windows it made no
+// queries in get nil Hits, as Activity itself reports an empty window.
+func onlyDevice(buckets []data.Interval, series []data.ActivitySeries, ip string) ([]data.Interval, []data.ActivitySeries) {
+	var one []data.ActivitySeries
+	for _, ser := range series {
+		if ser.IP == ip {
+			one = append(one, ser)
+		}
+	}
+	out := make([]data.Interval, len(buckets))
+	for i, b := range buckets {
+		out[i].Start = b.Start
+		if n := b.Hits[ip]; n > 0 {
+			out[i].Hits = map[string]int{ip: n}
+		}
+	}
+	return out, one
 }
 
 // trimLeadingEmpty drops buckets before the first one with any traffic, so
@@ -560,7 +605,7 @@ func trimLeadingEmpty(buckets []data.Interval) []data.Interval {
 
 // activity serves the per-device traffic bar chart: how many queries each
 // device made in bucketed windows of IntervalMinutes across the selected
-// range. Unlike the Domains view, this is built fresh per request (the
+// range, for every device or just the one picked with "ip". Unlike the Domains view, this is built fresh per request (the
 // underlying query is cheap) rather than cached in a Snapshot.
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	rng, custom, quick, err := s.parseRange(r.URL.Query())
@@ -595,7 +640,13 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read the database", http.StatusInternalServerError)
 		return
 	}
-	grouped := data.GroupSeries(series, maxActivitySeries)
+	ip := r.URL.Query().Get("ip")
+	devices := deviceOptions(series, ip)
+	charted := series
+	if ip != "" {
+		buckets, charted = onlyDevice(buckets, series, ip)
+	}
+	grouped := data.GroupSeries(charted, maxActivitySeries)
 
 	legend := make([]LegendEntry, len(grouped))
 	total := 0
@@ -605,15 +656,21 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	v := activityData{
-		RangeView:       s.viewOf(rng, oldest, custom, quick, ""),
+		RangeView:       s.viewOf(rng, oldest, custom, quick, ip),
 		IntervalMinutes: minutes,
 		IntervalOptions: activityIntervalOptions,
+		Devices:         devices,
 		Legend:          legend,
 		Total:           total,
 	}
+	for _, d := range devices {
+		if ip != "" && d.IP == ip {
+			v.Device = d.Label
+		}
+	}
 	if total > 0 {
-		link := func(start time.Time, ip string) string {
-			return activityDetailLink(rng, quick, minutes, start, ip)
+		link := func(start time.Time, segmentIP string) string {
+			return activityDetailLink(rng, quick, minutes, ip, start, segmentIP)
 		}
 		v.SVG = template.HTML(render.BarChart(trimLeadingEmpty(buckets), grouped, link)) //nolint:gosec // generated, all text escaped
 	}
@@ -626,17 +683,20 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 const otherSentinel = "other"
 
 // activityDetailLink is the href a bar segment's click opens: the current
-// range and interval, plus which bucket and client to list. #detail
+// range, interval and picked device ("" for all), plus which bucket and client to list. #detail
 // scrolls the list into view without any JS. quick, if non-empty, is the
 // active quickPresets token (see parseRange) -- carried through instead of
 // rng's literal dates, so a reload after clicking into a detail still
 // rolls forward with "now" rather than freezing on today's dates.
-func activityDetailLink(rng data.Range, quick string, minutes int, start time.Time, ip string) string {
+func activityDetailLink(rng data.Range, quick string, minutes int, picked string, start time.Time, ip string) string {
 	if ip == "" {
 		ip = otherSentinel
 	}
 	v := url.Values{"interval": {strconv.Itoa(minutes)},
 		"detail_ts": {strconv.FormatInt(start.Unix(), 10)}, "detail_ip": {ip}}
+	if picked != "" {
+		v.Set("ip", picked)
+	}
 	if quick != "" {
 		v.Set("quick", quick)
 	} else {

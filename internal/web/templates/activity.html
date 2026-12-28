@@ -7,14 +7,14 @@
 {{template "style"}}</head><body>
 {{template "toplevel" "activity"}}
 <header><h1>Pi-hole domain graph</h1>
-<span class="meta">{{.Label}}, every {{.IntervalMinutes}} min</span>
+<span class="meta">{{with .Device}}{{.}} · {{end}}{{.Label}}, every {{.IntervalMinutes}} min</span>
 {{template "activityrange" .}}</header>
 <main>
 {{if .Total}}
-<p class="summary">{{.Total}} queries {{.Label}} across {{len .Legend}} device(s), bucketed every {{.IntervalMinutes}} minutes.</p>
+<p class="summary">{{.Total}} queries {{.Label}} {{if .Device}}from {{.Device}}{{else}}across {{len .Legend}} device(s){{end}}, bucketed every {{.IntervalMinutes}} minutes.</p>
 <div class="legend">{{range .Legend}}<span>{{if .IP}}<a href="/?ip={{.IP}}" title="Open {{.IP}} on the Domains tab"><span class="dot" style="background:{{.Color}}"></span>{{.Label}}</a>{{else}}<span class="dot" style="background:{{.Color}}"></span>{{.Label}}{{end}} <span class="n">({{.Hits}})</span></span>{{end}}</div>
-<div class="barchart">{{.SVG}}</div>
-{{else}}<div class="nodata"><p>No traffic in this range.</p></div>{{end}}
+<div class="barchart"{{if .Device}} data-latest{{end}}>{{.SVG}}</div>
+{{else}}<div class="nodata"><p>No traffic {{with .Device}}from {{.}} {{end}}in this range.</p></div>{{end}}
 {{with .Detail}}
 <section id="detail" class="detail">
 <h2>{{.Label}} <small>{{.Start.Format "Mon Jan 2 3:04 PM"}} – {{.End.Format "3:04 PM"}}</small></h2>
@@ -29,10 +29,11 @@
 {{define "activityrange"}}<form class="range" method="get" action="/activity">
 <label>From <input type="date" name="from" value="{{.Range.From}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
 <label>to <input type="date" name="to" value="{{.Range.To}}" min="{{.Oldest}}" max="{{.Today}}" required></label>
+<label>device <select name="ip"><option value="">All devices</option>{{range .Devices}}<option value="{{.IP}}"{{if eq .IP $.IP}} selected{{end}}>{{.Label}} ({{.Hits}})</option>{{end}}</select></label>
 <label>every <select name="interval">{{$cur := .IntervalMinutes}}{{range .IntervalOptions}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}} min</option>{{end}}</select></label>
-{{if .Custom}}<a class="clear" href="/activity?interval={{$cur}}" title="Clear the date filter (back to today)">Clear</a>{{end}}
+{{if .Custom}}<a class="clear" href="/activity?{{with .IP}}ip={{.}}&amp;{{end}}interval={{$cur}}" title="Clear the date filter (back to today)">Clear</a>{{end}}
 <button type="submit">Show</button>
-<span class="quick">{{range .QuickLinks}}<a href="/activity?quick={{.Token}}&amp;interval={{$cur}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
+<span class="quick">{{range .QuickLinks}}<a href="/activity?{{with $.IP}}ip={{.}}&amp;{{end}}quick={{.Token}}&amp;interval={{$cur}}"{{if .Active}} class="on"{{end}}>{{.Label}}</a>{{end}}</span>
 </form>{{end}}
 
 {{define "toplevel"}}<nav class="toplevel"><a href="/"{{if eq . "domains"}} class="active"{{end}}>Domains</a><a href="/activity"{{if eq . "activity"}} class="active"{{end}}>Activity</a></nav>{{end}}

@@ -109,7 +109,9 @@ Configuration (environment, see `deploy/pihole-graph.env.example`):
 
 Routes: `/` (first tab), `/?ip=<ip>`, `/pane?ip=<ip>&tld=<tld>` (one pane,
 full size), each taking optional `from` and `to` (`YYYY-MM-DD`, inclusive;
-one alone means that day; the end is capped at today), `/healthz`, `/favicon.svg` and `/favicon.ico`.
+one alone means that day; the end is capped at today), `/activity` (queries per
+device over time; optional `interval` in minutes, and `ip` to show one device),
+`/healthz`, `/favicon.svg` and `/favicon.ico`.
 
 The icon is a spider web drawn by `scripts/favicon.py`
 (`python3 scripts/favicon.py > internal/web/static/favicon.svg`);
