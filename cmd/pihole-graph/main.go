@@ -18,16 +18,21 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/robfig/cron/v3"
 
+	"github.com/mehoggan/go_pihole_tree/internal/access"
+	"github.com/mehoggan/go_pihole_tree/internal/blocks"
 	"github.com/mehoggan/go_pihole_tree/internal/web"
 )
 
@@ -36,6 +41,45 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func csv(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
+// setupBlocking turns on manual blocking if BLOCK_DEVICE_IPS is set. It
+// needs every setting: without a verified login anyone on the LAN could
+// change the blocks.
+func setupBlocking(srv *web.Server) error {
+	devices := csv(os.Getenv("BLOCK_DEVICE_IPS"))
+	if len(devices) == 0 {
+		return nil
+	}
+	v := &access.Verifier{TeamURL: os.Getenv("ACCESS_TEAM_URL"), Aud: os.Getenv("ACCESS_AUD"), Admins: csv(os.Getenv("BLOCK_ADMINS"))}
+	if v.TeamURL == "" || v.Aud == "" || len(v.Admins) == 0 {
+		return errors.New("BLOCK_DEVICE_IPS needs ACCESS_TEAM_URL, ACCESS_AUD and BLOCK_ADMINS")
+	}
+	passwords := os.Getenv("PIHOLE_PASSWORDS")
+	if dir := os.Getenv("CREDENTIALS_DIRECTORY"); dir != "" {
+		b, err := os.ReadFile(filepath.Join(dir, "pihole_passwords"))
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if err == nil {
+			passwords = string(b)
+		}
+	}
+	targets, err := blocks.ParseTargets(os.Getenv("PIHOLE_HOSTS"), passwords)
+	if err != nil {
+		return err
+	}
+	m, err := blocks.Open(env("BLOCKS_DB", "/var/lib/pihole-tree/blocks.db"), targets, devices)
+	if err != nil {
+		return err
+	}
+	srv.Blocks, srv.Access = m, v
+	srv.Log.Info("manual blocking is on", "devices", devices, "piholes", len(targets))
+	return nil
 }
 
 func main() {
@@ -59,6 +103,9 @@ func main() {
 		RefreshEvery: 15 * time.Minute,
 		Location:     loc,
 		Log:          log,
+	}
+	if err := setupBlocking(srv); err != nil {
+		log.Error("manual blocking is off", "err", err) // the graphs still work
 	}
 	go srv.Refresh()
 

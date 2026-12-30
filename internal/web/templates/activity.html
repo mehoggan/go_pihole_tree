@@ -19,11 +19,12 @@
 <section id="detail" class="detail">
 <h2>{{.Label}} <small>{{.Start.Format "Mon Jan 2 3:04 PM"}} – {{.End.Format "3:04 PM"}}</small></h2>
 {{if .Rows}}<div class="detail-list"><table>
-{{range .Rows}}<tr><td{{if .Blocked}} class="blocked"{{end}}>{{.Domain}}</td><td class="num">{{.Hits}}</td><td class="num muted">{{if .Blocked}}{{.Blocked}} blocked{{end}}</td></tr>{{end}}
+{{$b := .Blocks}}{{range .Rows}}<tr><td{{if .Blocked}} class="blocked"{{end}}>{{.Domain}}</td><td class="num">{{.Hits}}</td><td class="num muted">{{if .Blocked}}{{.Blocked}} blocked{{end}}</td>{{if $b}}{{$e := index $b.By .Domain}}<td class="num"><button type="button" class="switch{{with $e}}{{if .Problem}} problem{{end}}{{end}}" role="switch" aria-checked="{{if $e}}true{{else}}false{{end}}" aria-label="Block {{.Domain}}" data-domain="{{.Domain}}"{{if not $b.CanEdit}} disabled{{end}}></button></td>{{end}}</tr>{{end}}
 </table></div>
 {{else}}<p class="muted">No domain detail recorded for this window.</p>{{end}}
 </section>
 {{end}}
+{{with .Blocks}}<section id="blocks" class="detail" data-ip="{{.IP}}">{{template "blocks" .}}</section>{{end}}
 </main>{{template "script" .}}</body></html>
 
 {{define "activityrange"}}<form class="range" method="get" action="/activity">
@@ -37,3 +38,13 @@
 </form>{{end}}
 
 {{define "toplevel"}}<nav class="toplevel"><a href="/"{{if eq . "domains"}} class="active"{{end}}>Domains</a><a href="/activity"{{if eq . "activity"}} class="active"{{end}}>Activity</a></nav>{{end}}
+
+{{define "blocks"}}<h2>Manually blocked for {{.IP}} <small>{{len .Entries}}</small></h2>
+{{if not .CanEdit}}<p class="muted">View only. To block or unblock, open this page through its Cloudflare address, signed in with an allowed account.</p>{{end}}
+<p class="error" role="alert" hidden></p>
+{{if .Entries}}<p><input type="search" class="blocksearch" placeholder="Search blocked domains" aria-label="Search blocked domains"></p>
+<div class="detail-list"><table>
+{{$edit := .CanEdit}}{{range .Entries}}<tr data-domain="{{.Domain}}"{{if .Problem}} data-problem{{end}}><td>{{.Domain}}{{with .Problem}}<br><span class="error">{{.}}</span>{{end}}</td><td class="num muted">{{.Since.Format "Jan 2, 3:04 PM"}}</td><td class="num">{{if .Problem}}<button type="button" class="act" data-action="block" data-domain="{{.Domain}}"{{if not $edit}} disabled{{end}}>Retry block</button> {{end}}<button type="button" class="act" data-action="unblock" data-domain="{{.Domain}}"{{if not $edit}} disabled{{end}}>Unblock</button></td></tr>
+{{end}}</table></div>
+<p class="muted nomatch" hidden>No blocked domain matches.</p>
+{{else}}<p class="muted">Nothing is manually blocked.</p>{{end}}{{end}}

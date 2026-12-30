@@ -155,6 +155,63 @@
     if (bar.left < box.left) el.scrollLeft += bar.right - box.right + 40;
   });
 
+  // Manual blocks: the toggles beside each domain and the buttons in the
+  // list below post one change; the reply is the new list, which every
+  // toggle is then set from.
+  var blocks = document.getElementById("blocks");
+  if (blocks) {
+    var sync = function () {
+      var on = {};
+      blocks.querySelectorAll("tr[data-domain]").forEach(function (tr) { on[tr.dataset.domain] = tr.hasAttribute("data-problem") ? "problem" : "ok"; });
+      document.querySelectorAll(".switch").forEach(function (b) {
+        var st = on[b.dataset.domain];
+        b.setAttribute("aria-checked", st ? "true" : "false");
+        b.classList.toggle("problem", st === "problem");
+      });
+    };
+    var search = function () {
+      var box = blocks.querySelector(".blocksearch");
+      if (!box) return;
+      var q = box.value.trim().toLowerCase(), shown = 0;
+      blocks.querySelectorAll("tr[data-domain]").forEach(function (tr) {
+        tr.hidden = tr.dataset.domain.indexOf(q) < 0;
+        if (!tr.hidden) shown++;
+      });
+      blocks.querySelector(".nomatch").hidden = shown > 0;
+    };
+    var busy = false;
+    var change = function (domain, action) {
+      if (busy) return;
+      busy = true;
+      touched();
+      var box = blocks.querySelector(".blocksearch"), q = box ? box.value : "";
+      document.body.style.cursor = "progress";
+      fetch("/activity/block", {method: "POST", body: new URLSearchParams({ip: blocks.dataset.ip, domain: domain, action: action})})
+        .then(function (r) {
+          return r.text().then(function (t) {
+            if (r.redirected) throw new Error("Your sign-in has expired. Reload the page.");
+            if (!r.ok) throw new Error(t);
+            blocks.innerHTML = t;
+            box = blocks.querySelector(".blocksearch");
+            if (box) { box.value = q; search(); }
+            sync();
+          });
+        })
+        .catch(function (e) {
+          var p = blocks.querySelector("p.error");
+          p.textContent = "Could not " + action + " " + domain + ". " + e.message;
+          p.hidden = false;
+          p.scrollIntoView({block: "nearest"});
+        })
+        .then(function () { busy = false; document.body.style.cursor = ""; });
+    };
+    document.addEventListener("click", function (e) {
+      var b = e.target.closest(".switch, .act");
+      if (b) change(b.dataset.domain, b.dataset.action || (b.getAttribute("aria-checked") === "true" ? "unblock" : "block"));
+    });
+    blocks.addEventListener("input", function () { touched(); search(); });
+  }
+
   // Date picker: keep from <= to, so picking either end can't make an
   // empty range.
   var form = document.querySelector("form.range");

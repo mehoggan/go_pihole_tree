@@ -80,4 +80,14 @@ select{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6
 .detail tr:last-child td{border-bottom:none}
 .detail td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .detail td.blocked{color:var(--red);font-weight:700}
+.error{color:var(--red)}
+.switch{position:relative;width:36px;height:20px;padding:0;border:0;border-radius:10px;background:#94a3b8;cursor:pointer;vertical-align:middle}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.switch[aria-checked=true]{background:var(--red)}
+.switch[aria-checked=true]::after{left:18px}
+.switch.problem{background:#d97706}
+.switch:disabled,.act:disabled{opacity:.5;cursor:not-allowed}
+.act,.blocksearch{font:inherit;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--fg)}
+.act{cursor:pointer}
+.blocksearch{width:280px;max-width:100%}
 </style>{{end}}

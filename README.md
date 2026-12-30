@@ -132,3 +132,25 @@ journalctl -u pihole-graph -n 5   # expect: listening ..., refreshed clients=N p
 
 The unit runs as the collector's `pihole-tree` user, since SQLite needs to
 write the database's `-shm` file even to read a WAL-mode database.
+
+## Manual blocking (optional)
+
+With a device picked on the Activity tab, each domain under a clicked bar gets
+a toggle that blocks exactly that name for that device, on every Pi-hole. The
+list below the table shows, searches and unblocks what was blocked this way.
+
+- Each device gets its own Pi-hole group (`pihole-graph-<ip>`); its other
+  groups are kept. Rules for other groups are never changed.
+- The list lives in `BLOCKS_DB`. It covers only blocks made here, not
+  blocklists or rules added in Pi-hole itself.
+- Changes need a signed Cloudflare Access login for someone in `BLOCK_ADMINS`.
+  Opened any other way, such as `http://<host>:3000`, the page is view-only.
+
+To turn it on, fill in the settings at the end of
+`deploy/pihole-graph.env.example`, then:
+
+```bash
+sudo install -D -m 0644 deploy/pihole-graph-blocking.conf /etc/systemd/system/pihole-graph.service.d/blocking.conf
+sudo systemctl daemon-reload && sudo systemctl restart pihole-graph
+journalctl -u pihole-graph -n 5   # expect: manual blocking is on
+```

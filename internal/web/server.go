@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mehoggan/go_pihole_tree/internal/access"
+	"github.com/mehoggan/go_pihole_tree/internal/blocks"
 	"github.com/mehoggan/go_pihole_tree/internal/data"
 	"github.com/mehoggan/go_pihole_tree/internal/radial"
 	"github.com/mehoggan/go_pihole_tree/internal/render"
@@ -92,6 +94,10 @@ type Server struct {
 	RefreshEvery time.Duration
 	Location     *time.Location
 	Log          *slog.Logger
+
+	// Both nil unless manual blocking is configured.
+	Blocks *blocks.Manager
+	Access *access.Verifier
 
 	mu     sync.RWMutex
 	snap   *Snapshot                // today, pre-rendered
@@ -364,6 +370,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /pane", s.pane)
 	mux.HandleFunc("GET /activity", s.activity)
+	mux.HandleFunc("POST /activity/block", s.setBlock)
 	mux.HandleFunc("GET /favicon.svg", asset("image/svg+xml", faviconSVG))
 	mux.HandleFunc("GET /favicon.ico", asset("image/x-icon", faviconICO))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -543,6 +550,7 @@ type activityData struct {
 	Total           int
 	SVG             template.HTML
 	Detail          *ActivityDetail
+	Blocks          *blocksView
 	Problem         string
 }
 
@@ -675,6 +683,10 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 		v.SVG = template.HTML(render.BarChart(trimLeadingEmpty(buckets), grouped, link)) //nolint:gosec // generated, all text escaped
 	}
 	v.Detail = s.activityDetail(st, r.URL.Query(), series, bucketSecs)
+	v.Blocks = s.blocksFor(ip, r)
+	if v.Detail != nil && v.Blocks != nil && r.URL.Query().Get("detail_ip") == ip {
+		v.Detail.Blocks = v.Blocks
+	}
 	s.exec(w, "activity.html", v)
 }
 
@@ -712,6 +724,7 @@ type ActivityDetail struct {
 	Label      string // device name/IP, or "Other"
 	Start, End time.Time
 	Rows       []data.QueryRow
+	Blocks     *blocksView // non-nil: rows get a block toggle
 }
 
 // activityDetail reads detail_ts/detail_ip from q and, if both are
